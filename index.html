@@ -155,6 +155,17 @@ details.intens p{margin:6px 0 0 26px;font-size:14px;color:var(--text-primary)}
 .conv{font-size:9px;color:var(--text-secondary);font-style:normal}
 button.gymchip{border:1px solid var(--line);padding:7px 12px;font-size:14px}
 button.gymchip.on{background:var(--series-1);border-color:var(--series-1);color:#fff}
+.extools{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.extools button{padding:6px 12px;font-size:13px}
+.setctl{display:flex;flex-wrap:wrap;gap:6px 16px;margin:6px 0 2px;max-width:300px;font-size:13px;color:var(--text-secondary)}
+.setctl .grp{display:inline-flex;align-items:center;gap:6px}
+.setctl button{width:34px;height:34px;padding:0;font-size:18px;line-height:1}
+.setctl b{min-width:14px;text-align:center;color:var(--text-primary)}
+.exfoot{max-width:300px}
+button.addex{display:block;width:calc(100% - 60px);margin:0 0 12px;padding:12px;border-style:dashed;text-align:left}
+.hidrow{display:flex;gap:10px;align-items:center;justify-content:flex-start;margin:4px 0}.hidrow span{min-width:0}
+.hidrow button{padding:5px 10px;font-size:13px}
+.totals .tile .v{font-size:18px}
 .edit-ex{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px;background:var(--bg)}
 .edit-ex .grid4 label.f,.edit-ex .grid3 label.f{margin-bottom:6px}
 .chk{display:flex;align-items:center;gap:8px;margin:6px 0}
@@ -317,15 +328,19 @@ function progression(ex, date, c) {
 function permSwap(b, dow, name, date) { const p = (b.swaps || {})[`${dow}|${name}`]; return p && date >= p.from && (!p.to || date <= p.to) ? p : null; }
 function dayExercises(date, c) {
   if (!c) return [];
-  const ses = S.sessions.get(date) || {};
-  return c.day.exercises.map(ex => {
+  const ses = S.sessions.get(date) || {}, hidden = new Set(ses.hidden || []), adj = ses.setAdj || {};
+  const planned = c.day.exercises.filter(ex => !hidden.has(ex.name)).map(ex => {
     let name = ex.name, how = null; const p = permSwap(c.block, c.day.dow, ex.name, date);
     let cat = ex.cat;
     if (p) { name = p.name; how = "block"; cat = p.cat; }
     if (ses.swaps && ses.swaps[ex.name]) { name = ses.swaps[ex.name]; how = "today"; cat = (ses.swapCat || {})[ex.name]; }
     return how && name !== ex.name ? { ...ex, name, cat, orig: ex.name, swap: how } : ex;
   });
+  const blockAdds = (c.block.adds || []).filter(a => a.dow === c.day.dow && date >= a.from && (!a.to || date <= a.to)).map(a => ({ ...a.ex, added: "block", addId: a.id }));
+  const sesAdds = (ses.added || []).map(a => ({ ...a, added: "today", addId: a.id }));
+  return [...planned, ...blockAdds, ...sesAdds].map(ex => adj[ex.name] ? { ...ex, sets: Math.max(1, ex.sets + adj[ex.name]), baseSets: ex.sets } : ex);
 }
+function nextGroup(list) { const L = list.map(e => (e.group || "")[0]).filter(x => /[A-Z]/.test(x || "")).sort().pop(); return L ? String.fromCharCode(L.charCodeAt(0) + 1) : "A"; }
 function sessionStatus(date, c) {
   if (!c || c.day.type !== "weights") return "rest";
   const ses = S.sessions.get(date);
@@ -463,7 +478,9 @@ function viewDay(date) {
     ${day.dow === 5 && day.type === "weights" && !week.deload ? `<div class="note">If Bootcamp has flattened you, cap everything at 2 RIR rather than skipping.</div>` : ""}</div>`;
   if (day.dow === ckDow(block)) { const ck = S.checkins.get(`${block.id}|${wi}`); const doneCk = ck && MEAS.some(([k]) => mVal(ck, k) != null);
     h += `<a class="btn ${doneCk ? "" : "primary"}" style="width:100%;text-align:center;margin-bottom:12px" href="#/checkin/${esc(block.id)}/${wi}">${doneCk ? "Check-in done ✓, open it" : "Weekly check-in: weigh in, measure, photos"}</a>`; }
-  if (day.am && day.am !== "Rest") h += `<div class="card"><h3>AM</h3>${tickBtn(dl.amDone, "am", "", esc(day.am))}</div>`;
+  h += `<div class="card totals" id="day-totals">${totalsHtml(date)}</div>`;
+  if (day.am && day.am !== "Rest") { const am = dl.am || {}, fa = (k, l, u) => `<label class="f"><span>${l} (${u})</span><input inputmode="numeric" data-am="${k}" value="${esc(am[k] ?? "")}"></label>`;
+    h += `<div class="card"><h3>AM session</h3>${tickBtn(dl.amDone, "am", "", esc(day.am))}<div class="muted small" style="margin:10px 0 6px">Session statistics</div><div class="grid2">${fa("mhr", "Max HR", "bpm")}${fa("ahr", "Average HR", "bpm")}${fa("mins", "Total time", "min")}${fa("kcal", "Calories burned", "kcal")}</div></div>`; }
   h += day.type === "weights" ? sessionHtml(date, c) : restHtml(date, c, dl);
   h += dailyCard(date, dl, c);
   return h;
@@ -478,6 +495,8 @@ function sessionHtml(date, c) {
   let h = `<details class="card"><summary>Warm-up and cool-down</summary><div class="grid2" style="margin-top:8px"><div><div class="muted small">Warm-up</div><ul class="plain">${(day.warmup || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul></div><div><div class="muted small">Cool-down</div><ul class="plain">${(day.cooldown || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul></div></div></details>`;
   let lastLetter = "";
   dayExercises(date, c).forEach((ex, i) => { const L = (ex.group || "")[0]; if (i && L !== lastLetter) h += `<div class="groupgap"></div>`; lastLetter = L; h += exCard(date, c, ex, i); });
+  h += `<button class="addex" data-act="ex-add">+ Add exercise</button>`;
+  if ((ses.hidden || []).length) h += `<div class="card small"><div class="muted" style="margin-bottom:6px">Removed for today</div>${ses.hidden.map(n => `<div class="hidrow"><span>${esc(n)}</span><button data-act="ex-unhide" data-n="${esc(n)}">Put back</button></div>`).join("")}</div>`;
   const f = (k, l, unit) => `<label class="f"><span>${l}${unit ? ` (${unit})` : ""}</span><input inputmode="decimal" data-ses="${k}" value="${esc(ses[k] ?? "")}"></label>`;
   h += `<div class="card"><h3>Session statistics</h3><div class="grid2">${f("mhr", "Max HR", "bpm")}${f("ahr", "Average HR", "bpm")}${f("mins", "Total time", "min")}${f("kcal", "Calories burned", "kcal")}</div>
     <label class="f"><span>Comments</span><textarea data-ses="comments">${esc(ses.comments || "")}</textarea></label>
@@ -489,8 +508,9 @@ function exCard(date, c, ex, i) {
   const sets = setsOn(date, ex.name), get = (k, n) => sets.find(s => s.kind === k && s.n === n);
   const prev = prevSession(ex.name, date, false), pget = (k, n) => prev && prev.sets.find(s => s.kind === k && s.n === n);
   const prog = progression(ex, date, c);
-  const key = date + "|" + ex.name;
-  const nW = Math.max(i === 0 ? 2 : 1, ...sets.filter(s => s.kind === "w").map(s => s.n), cur.warm[key] || 0);
+  const ses = S.sessions.get(date) || {}, wSet = (ses.warmN || {})[ex.name];
+  const nW = Math.max(wSet != null ? wSet : (i === 0 ? 2 : 1), ...sets.filter(s => s.kind === "w").map(s => s.n), 0);
+  const nS = Math.max(ex.sets, ...sets.filter(s => s.kind === "s").map(s => s.n), 1), base = ex.baseSets ?? ex.sets;
   const drop = ex.drop && c.week.dropSets, lb = exInLb(ex.name), U = lb ? "lb" : "kg";
   const shown = s => s == null || s.kg == null ? "" : lb ? (s.lbv ?? toLb(s.kg)) : s.kg;
   const row = (kind, n, label, rir) => {
@@ -504,20 +524,34 @@ function exCard(date, c, ex, i) {
   };
   let rows = "";
   for (let n = 1; n <= nW; n++) rows += row("w", n, "W" + n, false);
-  for (let n = 1; n <= ex.sets; n++) rows += row("s", n, "S" + n, true);
+  for (let n = 1; n <= nS; n++) rows += row("s", n, "S" + n, true);
   if (drop) rows += row("d", 1, "Drop", false);
   const prevTxt = prev ? workSets(prev.sets).map(s => `${fmtN(lb ? (s.lbv ?? toLb(s.kg)) : s.kg)}×${s.reps}`).join(", ") + (lb ? " lb" : "") : "", prevGym = prev ? gymOn(prev.date) : "";
-  return `<div class="card ex" data-lb="${lb ? 1 : 0}" data-ex="${esc(ex.name)}" data-orig="${esc(ex.orig || ex.name)}" data-muscle="${esc(ex.muscle || "")}" data-rest="${ex.rest || 0}">
+  const howId = ex.cat || (catFor(ex) && catFor(ex).i);
+  return `<div class="card ex" data-lb="${lb ? 1 : 0}" data-ex="${esc(ex.name)}" data-orig="${esc(ex.orig || ex.name)}" data-muscle="${esc(ex.muscle || "")}" data-rest="${ex.rest || 0}" data-ns="${nS}" data-nw="${nW}" data-base="${base}" data-added="${ex.added || ""}" data-addid="${esc(ex.addId || "")}">
     <div class="top"><div class="badge">${esc(ex.group || "")}</div><div style="flex:1"><div class="name">${esc(ex.name)}</div>
-    <div class="presc">${ex.sets} × ${ex.repMin} to ${ex.repMax} reps${ex.repNote ? " " + esc(ex.repNote) : ""}${drop ? " · drop set on the last set" : ""}</div>
-    <div class="presc">${esc(ex.cue || "")}</div></div></div>
+    <div class="presc">${nS} × ${ex.repMin} to ${ex.repMax} reps${ex.repNote ? " " + esc(ex.repNote) : ""}${nS !== base ? ` <span class="chip" style="font-size:11px;padding:1px 7px">${nS > base ? "+" : ""}${nS - base} today</span>` : ""}${drop ? " · drop set on the last set" : ""}</div>
+    ${ex.cue ? `<div class="presc">${esc(ex.cue)}</div>` : ""}${ex.added ? `<div class="presc">Added ${ex.added === "today" ? "for today" : "to this block"}</div>` : ""}
+    <div class="extools"><button data-act="swap">Swap</button>${howId ? `<button data-act="howto" data-id="${esc(howId)}">How to</button>` : ""}<button data-act="ex-remove">Remove</button></div></div></div>
     ${ex.swap ? `<div class="note small" style="display:flex;gap:8px;align-items:center"><span style="flex:1">Swapped in for ${esc(ex.orig)}, ${ex.swap === "today" ? "today only" : "rest of this block"}.</span><button data-act="unswap" data-how="${ex.swap}" style="padding:5px 10px">Undo</button></div>` : ""}
     <div class="prog ${prog.cls}">${esc(prog.text)}</div>
     ${prevTxt ? `<div class="muted small">Last time (${fmtShort(prev.date)}${prevGym ? ", " + esc(gymShort(prevGym)) : ""}): ${esc(prevTxt)}</div>` : ""}
     <div class="rows"><div class="rowh"><span></span><button class="unitbtn" data-act="unit" aria-label="Switch between kg and lb">${U} ⇄</button><span>reps</span><span>RIR</span><span></span></div>${rows}</div>
     ${lb ? `<div class="muted small" style="margin-top:2px">Entering in lb. Each set is converted and saved in kg.</div>` : ""}
-    <div class="exfoot"><button data-act="fill">Fill ${U} from last time</button><button data-act="addwarm">+ warm-up set</button><button data-act="swap">Swap exercise</button>${ex.cat || catFor(ex) ? `<button data-act="howto" data-id="${esc(ex.cat || catFor(ex).i)}">How to</button>` : ""}${ex.rest ? `<button data-act="rest">Rest ${ex.rest}s</button>` : ""}</div></div>`;
+    <div class="setctl"><span class="grp">Sets<button data-act="set-minus" aria-label="Remove a working set">−</button><b>${nS}</b><button data-act="set-plus" aria-label="Add a working set">+</button></span><span class="grp">Warm-ups<button data-act="warm-minus" aria-label="Remove a warm-up set">−</button><b>${nW}</b><button data-act="warm-plus" aria-label="Add a warm-up set">+</button></span></div>
+    <div class="exfoot"><button data-act="fill">Fill ${U} from last time</button>${ex.rest ? `<button data-act="rest">Rest ${ex.rest}s</button>` : ""}</div></div>`;
 }
+function dayTotals(date) {
+  const am = (S.daily.get(date) || {}).am || {}, ses = S.sessions.get(date) || {};
+  return { amMins: am.mins || 0, amKcal: am.kcal || 0, pmMins: ses.mins || 0, pmKcal: ses.kcal || 0, mins: (am.mins || 0) + (ses.mins || 0), kcal: (am.kcal || 0) + (ses.kcal || 0) };
+}
+const fmtMins = m => !m ? "0 min" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + " min" : ""}`.trim();
+function totalsHtml(date) {
+  const t = dayTotals(date), part = (l, m, k) => m || k ? `${l} ${fmtMins(m)}, ${fmtN(k, 0)} kcal` : "";
+  const parts = [part("AM", t.amMins, t.amKcal), part("Weights", t.pmMins, t.pmKcal)].filter(Boolean).join(" · ");
+  return `<h3>Day totals</h3><div class="tiles" style="margin:0"><div class="tile"><div class="v">${fmtMins(t.mins)}</div><div class="k">total time</div></div><div class="tile"><div class="v">${fmtN(t.kcal, 0)}</div><div class="k">kcal burned</div></div></div><div class="muted small" style="margin-top:6px">${parts || "Add time and calories from your sessions below."}</div>`;
+}
+function refreshTotals(date) { const el = $("#day-totals"); if (el) el.innerHTML = totalsHtml(date); }
 function dailyCard(date, dl, c) {
   const n = c ? c.block.nutrition : null, meals = n ? n.meals : [];
   const f = (k, l, im) => `<label class="f"><span>${l}</span><input inputmode="${im}" data-daily="${k}" value="${esc(dl[k] ?? "")}"></label>`;
@@ -700,6 +734,9 @@ function viewInsights() {
     <table style="margin-top:12px"><tr><th>To</th><th class="n">Battery</th><th class="n">Sleep</th><th class="n">Readiness</th><th class="n">Int. min</th></tr>${b.weeks.map((w, i) => { const ds = ckDates(b, i), ck = S.checkins.get(`${b.id}|${i}`); const f = k => { const a = avgField(ds, k); return a == null ? "n/a" : Math.round(a); };
       return `<tr><td>${fmtShort(ckDate(b, i))}</td><td class="n">${f("bb")}</td><td class="n">${f("sleepScore")}</td><td class="n">${f("readiness")}</td><td class="n">${ck && ck.im != null ? ck.im : "n/a"}</td></tr>`; }).join("")}</table>
     <div class="muted small" style="margin-top:6px">Scores are 7 day averages to each check-in. Intensity minutes target ${b.imTarget || 150} a week.</div></div>`;
+  // training time and calories
+  h += `<div class="card"><h3>Training time and calories</h3><table><tr><th>To</th><th class="n">AM</th><th class="n">Weights</th><th class="n">Total</th><th class="n">kcal</th></tr>${b.weeks.map((w, i) => { const t = ckDates(b, i).map(dayTotals).reduce((a, x) => ({ am: a.am + x.amMins, pm: a.pm + x.pmMins, k: a.k + x.kcal }), { am: 0, pm: 0, k: 0 });
+    return `<tr><td>${fmtShort(ckDate(b, i))}</td><td class="n">${t.am ? fmtMins(t.am) : ""}</td><td class="n">${t.pm ? fmtMins(t.pm) : ""}</td><td class="n">${t.am + t.pm ? fmtMins(t.am + t.pm) : ""}</td><td class="n">${t.k ? fmtN(t.k, 0) : ""}</td></tr>`; }).join("")}</table><div class="muted small" style="margin-top:6px">7 days to each check-in, from the session statistics you enter.</div></div>`;
   // measurements
   const mk = cur.insMeas || "waist", ms = measSeries(mk);
   const inBlock = k => measSeries(k).filter(p => p.x >= b.startDate && p.x <= blockEnd(b));
@@ -740,7 +777,7 @@ function viewHistory() {
   return `<div class="card"><h3>History</h3><table><tr><th>Date</th><th>Session</th><th class="n">Sets</th><th class="n">Load t</th><th></th></tr>${dates.map(d => {
     const ss = [...S.sets.values()].filter(s => s.date === d), c = ctxFor(d), work = ss.filter(s => s.kind === "s" && s.reps > 0);
     const t = ss.filter(s => s.kind !== "w").reduce((a, s) => a + (s.kg > 0 && s.reps > 0 ? s.kg * s.reps : 0), 0);
-    return `<tr><td><a href="#/day/${d}">${fmtShort(d)} ${parse(d).getFullYear() !== new Date().getFullYear() ? parse(d).getFullYear() : ""}</a></td><td class="small">${esc(c ? c.day.pm : "")}${gymOn(d) ? `<br><span class="muted">${esc(gymShort(gymOn(d)))}</span>` : ""}</td><td class="n">${work.length}</td><td class="n">${fmtN(t / 1000, 2)}</td><td class="n"><button class="danger" style="padding:4px 8px" data-act="del-day" data-d="${d}">✕</button></td></tr>`; }).join("")}</table></div>`;
+    return `<tr><td><a href="#/day/${d}">${fmtShort(d)} ${parse(d).getFullYear() !== new Date().getFullYear() ? parse(d).getFullYear() : ""}</a></td><td class="small">${esc(c ? c.day.pm : "")}${gymOn(d) ? `<br><span class="muted">${esc(gymShort(gymOn(d)))}</span>` : ""}${dayTotals(d).mins || dayTotals(d).kcal ? `<br><span class="muted">${fmtMins(dayTotals(d).mins)}, ${fmtN(dayTotals(d).kcal, 0)} kcal</span>` : ""}</td><td class="n">${work.length}</td><td class="n">${fmtN(t / 1000, 2)}</td><td class="n"><button class="danger" style="padding:4px 8px" data-act="del-day" data-d="${d}">✕</button></td></tr>`; }).join("")}</table></div>`;
 }
 function viewBlocks() {
   const all = blocksSorted().reverse(), today = todayIso();
@@ -847,7 +884,7 @@ function knownNames() { const k = new Set(); for (const b of S.blocks.values()) 
 const catRow = (e, attr, on) => `<button class="tickitem ${on ? "on" : ""}" ${attr} style="padding:9px 10px;margin-bottom:6px"><span class="t"><b>${esc(e.n)}</b><div class="muted small">${esc(e.g)}${e.e ? " · " + esc(e.e) : ""}${e.c !== "strength" ? " · " + esc(e.c) : ""}</div></span></button>`;
 
 // shared picker: swap and "add from catalogue"
-async function pickExercise({ title, intro, muscle, orig, current, scope, okLabel }) {
+async function pickExercise({ title, intro, muscle, orig, current, scope, okLabel, prescribe, scopeLabels }) {
   try { await loadCat(); } catch (e) { toast("Couldn't load the exercise catalogue"); }
   return new Promise(res => {
     const m = $("#modal"), sh = $("#modal-sheet"), known = knownNames();
@@ -856,7 +893,8 @@ async function pickExercise({ title, intro, muscle, orig, current, scope, okLabe
       ${orig && orig !== current ? `<button class="tickitem" id="pk-orig" style="margin-bottom:8px"><span class="t">Back to the planned ${esc(orig)}</span></button>` : ""}
       <input id="pk-q" placeholder="Search ${CAT ? CAT.ex.length : ""} exercises" autocomplete="off" style="margin-bottom:8px">
       <div id="pk-list" style="max-height:40vh;overflow:auto"></div>
-      ${scope ? `<div class="rate" style="margin-top:8px"><button id="pk-today" class="on">Just today</button><button id="pk-block">Rest of this block</button></div>` : ""}
+      ${prescribe ? `<div class="grid3" style="margin-top:8px"><label class="f"><span>Sets</span><input id="pk-sets" inputmode="numeric" value="3"></label><label class="f"><span>Rep min</span><input id="pk-rmin" inputmode="numeric" value="10"></label><label class="f"><span>Rep max</span><input id="pk-rmax" inputmode="numeric" value="12"></label></div>` : ""}
+      ${scope ? `<div class="rate" style="margin-top:8px"><button id="pk-today" class="on">${esc((scopeLabels || [])[0] || "Just today")}</button><button id="pk-block">${esc((scopeLabels || [])[1] || "Rest of this block")}</button></div>` : ""}
       <div class="btnrow"><button class="primary" id="m-ok">${esc(okLabel || "Choose")}</button><button id="m-cancel">Cancel</button></div>`;
     m.style.display = "flex";
     const list = () => {
@@ -876,7 +914,11 @@ async function pickExercise({ title, intro, muscle, orig, current, scope, okLabe
     if ($("#pk-orig")) $("#pk-orig").onclick = () => done({ name: orig, scope: sc });
     if (scope) { $("#pk-today").onclick = () => { sc = "today"; $("#pk-today").classList.add("on"); $("#pk-block").classList.remove("on"); }; $("#pk-block").onclick = () => { sc = "block"; $("#pk-block").classList.add("on"); $("#pk-today").classList.remove("on"); }; }
     const done = v => { m.style.display = "none"; res(v); };
-    $("#m-ok").onclick = () => { if (!sel || !sel.name) return toast("Pick an exercise first"); done({ ...sel, scope: sc }); };
+    $("#m-ok").onclick = () => {
+      if (!sel || !sel.name) return toast("Pick an exercise first");
+      if (prescribe) { const st = num($("#pk-sets").value), a = num($("#pk-rmin").value), z = num($("#pk-rmax").value); if (!(st >= 1 && a >= 1 && z >= a)) return toast("Check the sets and rep range"); sel.sets = st; sel.repMin = a; sel.repMax = z; }
+      done({ ...sel, scope: sc });
+    };
     $("#m-cancel").onclick = () => done(null);
   });
 }
@@ -1184,7 +1226,8 @@ document.addEventListener("change", async e => {
     if (k === "weight" && meta("bwLb", false)) { await updDaily(cur.date, d => { d.weight = v == null ? null : toKg(v); if (v == null) delete d.weightLb; else d.weightLb = v; }); if (v != null) toast(`${fmtN(v)} lb = ${fmtN(toKg(v), 2)} kg`); return; }
     return updDaily(cur.date, d => { d[k] = v; if (k === "weight") delete d.weightLb; });
   }
-  if (t.dataset.ses) { const k = t.dataset.ses; return updSession(cur.date, s => s[k] = k === "comments" ? t.value : num(t.value)); }
+  if (t.dataset.ses) { const k = t.dataset.ses; await updSession(cur.date, s => s[k] = k === "comments" ? t.value : num(t.value)); refreshTotals(cur.date); return; }
+  if (t.dataset.am) { const k = t.dataset.am, v = num(t.value); await updDaily(cur.date, d => { d.am = { ...(d.am || {}), [k]: v }; if (v != null) d.amDone = true; }); refreshTotals(cur.date); const tb = $('[data-act="am"]'); if (tb && v != null && !tb.classList.contains("on")) { tb.classList.add("on"); tb.querySelector(".box").textContent = "✓"; } return; }
   if (t.dataset.ck) {
     const [, bid, wi] = currentRoute.split("/"), id = `${bid}|${wi}`, b = S.blocks.get(bid), k = t.dataset.ck;
     if (k === "im") { const v = num(t.value); if (v != null && (v < 0 || v > 5000)) { toast("That doesn't look right"); return; } }
@@ -1247,9 +1290,47 @@ document.addEventListener("click", async e => {
     case "bw-unit": e.preventDefault(); await setMeta("bwLb", !meta("bwLb", false)); render(true); break;
     case "gym": { const g = el.dataset.g; await updDaily(date, d => { d.gym = d.gym === g ? "" : g; }); render(true); break; }
     case "gym-add": { const r = await ask("Add a gym", [{ label: "Gym name", value: "" }], "Add"); if (!r || !r[0].trim()) return; const g = r[0].trim(); await setMeta("gymsExtra", [...new Set([...meta("gymsExtra", []), g])]); await updDaily(date, d => { d.gym = g; }); render(true); break; }
-    case "addwarm": { const card = el.closest(".ex"), key = date + "|" + card.dataset.ex; cur.warm[key] = Math.max(cur.warm[key] || 0, $$(".row.warm", card).length) + 1; render(true); break; }
+    case "set-plus": case "set-minus": case "warm-plus": case "warm-minus": {
+      const card = el.closest(".ex"), name = card.dataset.ex, warm = act.startsWith("warm"), plus = act.endsWith("plus");
+      const n = Number(warm ? card.dataset.nw : card.dataset.ns), base = Number(card.dataset.base), next = n + (plus ? 1 : -1);
+      if (next < (warm ? 0 : 1)) return toast(warm ? "No warm-up sets to remove" : "An exercise needs at least one set. Use Remove to drop it for today.");
+      if (!plus) { const id = setId(date, name, warm ? "w" : "s", n), st = S.sets.get(id); if (st && (st.reps > 0 || st.kg != null)) { if (!(await confirmAsk(`Delete ${warm ? "W" : "S"}${n} (${st.kg ?? "no weight"}${st.kg != null ? " kg" : ""} × ${st.reps ?? "?"})?`))) return; } if (st) await remove("sets", id); }
+      await updSession(date, ss => { if (warm) { ss.warmN = { ...(ss.warmN || {}), [name]: next }; } else { const a = { ...(ss.setAdj || {}) }; if (next === base) delete a[name]; else a[name] = next - base; ss.setAdj = a; } });
+      render(true); break;
+    }
+    case "ex-add": {
+      const c = ctxFor(date); if (!c) return;
+      const r = await pickExercise({ title: "Add an exercise", intro: "Search the catalogue or type a name. Choose whether it's just for today or for every " + ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][c.day.dow] + " for the rest of this block.", prescribe: true, scope: true, okLabel: "Add", scopeLabels: ["Just today", "Every " + ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][c.day.dow] + " this block"] });
+      if (!r) return;
+      const list = dayExercises(date, c);
+      if (list.some(e => e.name === r.name)) return toast(r.name + " is already in this session");
+      const ex = { group: nextGroup(list), name: r.name, cat: r.cat, sets: r.sets, repMin: r.repMin, repMax: r.repMax, rest: 60, cue: "", muscle: MUSCLES.includes(r.group) ? r.group : "", drop: false };
+      if (r.scope === "block") { const b = clone(c.block); b.adds = [...(b.adds || []), { id: uid("add"), dow: c.day.dow, from: date, ex }]; await save("blocks", b); }
+      else await updSession(date, ss => { ss.added = [...(ss.added || []), { id: uid("add"), ...ex }]; });
+      toast(`Added ${r.name}${r.scope === "block" ? " to every " + ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][c.day.dow] : " for today"}`); render(true); break;
+    }
+    case "ex-remove": {
+      const card = el.closest(".ex"), name = card.dataset.ex, added = card.dataset.added, addId = card.dataset.addid, c = ctxFor(date);
+      const logged = [...S.sets.values()].filter(x => x.date === date && x.ex === name);
+      const q = added === "block" ? `Remove ${name} from today and future ${["", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"][c.day.dow]}? Earlier sessions keep it.` : `Remove ${name} from today's session?`;
+      if (!(await confirmAsk(q + (logged.length ? ` The ${logged.length} set${logged.length === 1 ? "" : "s"} logged for it today will be deleted.` : "")))) return;
+      for (const x of logged) await remove("sets", x.id);
+      if (added === "today") await updSession(date, ss => { ss.added = (ss.added || []).filter(a => a.id !== addId); });
+      else if (added === "block") { const b = clone(c.block); b.adds = (b.adds || []).map(a => a.id !== addId ? a : a.from < date ? { ...a, to: addDays(date, -1) } : null).filter(Boolean); await save("blocks", b); }
+      else await updSession(date, ss => { ss.hidden = [...new Set([...(ss.hidden || []), card.dataset.orig])]; });
+      render(true); break;
+    }
+    case "ex-unhide": { const n = el.dataset.n; await updSession(date, ss => { ss.hidden = (ss.hidden || []).filter(x => x !== n); }); render(true); break; }
     case "swap": {
-      const card = el.closest(".ex"), r = await swapModal(card.dataset.ex, card.dataset.orig, card.dataset.muscle);
+      const card = el.closest(".ex");
+      if (card.dataset.added) {
+        const r = await pickExercise({ title: `Change ${card.dataset.ex}`, muscle: card.dataset.muscle, current: card.dataset.ex, okLabel: "Change" }); if (!r) return;
+        const c = ctxFor(date), id = card.dataset.addid; await moveSets(date, card.dataset.ex, r.name);
+        if (card.dataset.added === "today") await updSession(date, ss => { ss.added = (ss.added || []).map(a => a.id === id ? { ...a, name: r.name, cat: r.cat } : a); });
+        else { const b = clone(c.block); b.adds = (b.adds || []).map(a => a.id === id ? { ...a, ex: { ...a.ex, name: r.name, cat: r.cat } } : a); await save("blocks", b); }
+        render(true); break;
+      }
+      const r = await swapModal(card.dataset.ex, card.dataset.orig, card.dataset.muscle);
       if (!r) return; await applySwap(date, card.dataset.orig, card.dataset.ex, r.name, r.scope, r.cat);
       toast(r.name === card.dataset.orig ? "Back to the plan" : `Swapped to ${r.name}${r.scope === "block" ? " for the rest of the block" : " for today"}`); render(true); break;
     }
@@ -1323,8 +1404,8 @@ document.addEventListener("click", async e => {
       download(`training-sets-${todayIso()}.csv`, rows.map(r => r.map(v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(",")).join("\n"), "text/csv"); break;
     }
     case "csv-daily": {
-      const rows = [["date", "gym", "weight_kg", "steps", "sleep_h", "body_battery_am", "sleep_score", "training_readiness", "meals_on_plan", "protein_hit", "am_done", "notes"]];
-      for (const d of [...S.daily.values()].sort((a, z) => a.date.localeCompare(z.date))) rows.push([d.date, d.gym || "", d.weight ?? "", d.steps ?? "", d.sleep ?? "", d.bb ?? "", d.sleepScore ?? "", d.readiness ?? "", (d.meals || []).filter(Boolean).length, d.protein ? "yes" : "", d.amDone ? "yes" : "", d.notes || ""]);
+      const rows = [["date", "gym", "am_max_hr", "am_avg_hr", "am_mins", "am_kcal", "weights_mins", "weights_kcal", "total_mins", "total_kcal", "weight_kg", "steps", "sleep_h", "body_battery_am", "sleep_score", "training_readiness", "meals_on_plan", "protein_hit", "am_done", "notes"]];
+      for (const d of [...S.daily.values()].sort((a, z) => a.date.localeCompare(z.date))) { const am = d.am || {}, tt = dayTotals(d.date), sx = S.sessions.get(d.date) || {}; rows.push([d.date, d.gym || "", am.mhr ?? "", am.ahr ?? "", am.mins ?? "", am.kcal ?? "", sx.mins ?? "", sx.kcal ?? "", tt.mins || "", tt.kcal || "", d.weight ?? "", d.steps ?? "", d.sleep ?? "", d.bb ?? "", d.sleepScore ?? "", d.readiness ?? "", (d.meals || []).filter(Boolean).length, d.protein ? "yes" : "", d.amDone ? "yes" : "", d.notes || ""]); }
       download(`training-daily-${todayIso()}.csv`, rows.map(r => r.map(v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(",")).join("\n"), "text/csv"); break;
     }
     case "csv-ck": {
