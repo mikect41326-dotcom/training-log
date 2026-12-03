@@ -23,6 +23,39 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      # Keep downloaded libraries between builds, so later builds barely touch the network
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package.json') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      # Maven Central now rate limits shared build servers (error 429), so use Google's mirror of it
+      - name: Use a Maven Central mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'EOF'
+          def MIRROR = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def redirect = { repos ->
+            repos.withType(MavenArtifactRepository).configureEach { r ->
+              def u = r.url.toString()
+              if (u.contains('repo.maven.apache.org') || u.contains('repo1.maven.org')) { r.url = MIRROR }
+            }
+          }
+          settingsEvaluated { s ->
+            redirect(s.pluginManagement.repositories)
+            redirect(s.dependencyResolutionManagement.repositories)
+          }
+          allprojects {
+            redirect(buildscript.repositories)
+            redirect(repositories)
+          }
+          EOF
+          cat ~/.gradle/init.d/mirror.gradle
+
       - name: Collect web files
         run: |
           mkdir -p www
@@ -53,7 +86,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon || { echo "Download refused, trying once more in 60 seconds"; sleep 60; ./gradlew assembleDebug --no-daemon; }
 
       - name: Sign with your key
         env:
