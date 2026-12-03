@@ -58,6 +58,8 @@ label.f{display:block;margin:0 0 10px} label.f span{display:block;font-size:13px
 .prog.add{background:#0d3b15;color:#8ef09c}
 .prog.low{background:#4a1416;color:#ffb3b5}
 .prog.deload{background:#4a3500;color:#ffd27a}
+.prog.light{background:#10324a;color:#9fd4ff}
+.chip.light{background:#10324a;color:#9fd4ff;border-color:#10324a}
 .rows{margin-top:8px}
 .row,.rowh{display:grid;grid-template-columns:44px 1fr 1fr 1fr 44px;gap:6px;align-items:center;margin-bottom:6px}
 .rowh{font-size:11px;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px}
@@ -109,7 +111,8 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .legend i{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
 .legend i.dot{width:8px;height:8px;border-radius:50%}
 /* rating */
-.rate{display:flex;gap:6px;margin:4px 0 10px}
+.rate{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+.rate button{flex:1 1 0;min-width:0;white-space:normal}
 .rate button{flex:1;padding:8px 0}
 .rate button.on{background:var(--series-1);border-color:var(--series-1);color:#fff}
 /* nav */
@@ -126,7 +129,12 @@ nav a.alert .i{position:relative}nav a.alert .i::after{content:"";position:absol
 #timer.over{background:var(--good)}
 /* modal */
 #modal{position:fixed;inset:0;background:#000a;z-index:20;display:none;align-items:flex-end;justify-content:center}
-#modal .sheet{background:var(--surface-1);width:100%;max-width:560px;border-radius:16px 16px 0 0;padding:16px;max-height:85vh;overflow:auto}
+#modal .sheet{background:var(--surface-1);width:100%;max-width:560px;min-width:0;border-radius:16px 16px 0 0;padding:16px 16px 0;max-height:85vh;overflow-x:hidden;overflow-y:auto;overflow-wrap:anywhere}
+#modal .sheet > .btnrow:last-child,#modal .sheet > .sheetfoot{position:sticky;bottom:0;z-index:2;background:var(--surface-1);margin:12px -16px 0;padding:12px 16px calc(14px + max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)));border-top:1px solid var(--line)}
+html.native #modal .sheet > .btnrow:last-child,html.native #modal .sheet > .sheetfoot{padding-bottom:calc(14px + max(48px, env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)))}
+#modal .sheet > .btnrow:last-child button,#modal .sheetfoot .btnrow button{flex:1;min-height:48px}
+#modal .sheetfoot .btnrow{margin-top:0}
+#modal .sheet input{min-width:0;max-width:100%}
 details>summary{cursor:pointer;font-weight:600}
 ul.plain{margin:6px 0 0;padding-left:18px}
 .mrow{display:grid;grid-template-columns:1fr 84px 74px;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
@@ -166,6 +174,11 @@ button.addex{display:block;width:calc(100% - 60px);margin:0 0 12px;padding:12px;
 .hidrow{display:flex;gap:10px;align-items:center;justify-content:flex-start;margin:4px 0}.hidrow span{min-width:0}
 .hidrow button{padding:5px 10px;font-size:13px}
 .totals .tile .v{font-size:18px}
+.ex.giant .row input{padding:10px 2px}
+.gparts{margin:8px 0 4px;padding-left:20px}.gparts li{margin-bottom:4px}
+.row.sepw{row-gap:6px;padding:6px 0;border-top:1px solid #2c2c2c}
+.row.sepw .gname{font-size:12px;line-height:1.2;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.ex.giant.sep .gparts{display:none}
 .edit-ex{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px;background:var(--bg)}
 .edit-ex .grid4 label.f,.edit-ex .grid3 label.f{margin-bottom:6px}
 .chk{display:flex;align-items:center;gap:8px;margin:6px 0}
@@ -192,6 +205,7 @@ const SEED = {"id":"blk-2026-11","name":"Nov to Dec 2026: 5 Day Hypertrophy Bloc
 const TARGET = /*TARGET*/"pwa"; // "pwa" for the phone build, "artifact" for the preview inside Claude
 let ROUTE = "today", DL = null, MEMORY_ONLY = false;
 const NATIVE = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === "function" && window.Capacitor.isNativePlatform());
+if (NATIVE) document.documentElement.classList.add("native");
 const plugin = n => (NATIVE && window.Capacitor.Plugins && window.Capacitor.Plugins[n]) || null;
 function curHash() { return TARGET === "pwa" ? (location.hash.replace(/^#\/?/, "") || "today") : ROUTE; }
 function go(h) { h = String(h).replace(/^#\/?/, ""); if (TARGET === "pwa") location.hash = "#/" + h; else { ROUTE = h; render(false); } }
@@ -308,14 +322,25 @@ const bestE1 = sets => Math.max(0, ...workSets(sets).map(s => e1rm(s.kg, s.reps,
 const topSet = sets => { let b = null, bv = -1; for (const s of workSets(sets)) { const v = e1rm(s.kg, s.reps, s.rir) || s.reps / 1000; if (v > bv) { bv = v; b = s; } } return b; };
 const roundTo = (v, step) => Math.round(v / step) * step;
 
+function lightFor(date, name) {
+  for (const b of S.blocks.values()) for (const l of b.light || []) if (date >= l.from && date <= l.to && (!l.ex || l.ex.includes(name))) return l;
+  return null;
+}
+const lightAny = date => [...S.blocks.values()].some(b => (b.light || []).some(l => date >= l.from && date <= l.to));
+function prevNormal(name, date) { let p = prevSession(name, date, true); while (p && lightFor(p.date, name)) p = prevSession(name, p.date, true); return p; }
 function progression(ex, date, c) {
+  const lw = lightFor(date, ex.name);
+  if (lw && !(c && c.week.deload)) {
+    const p = prevNormal(ex.name, date), top = p ? Math.max(0, ...workSets(p.sets).map(s => s.kg || 0)) : 0;
+    return { cls: "light", text: top > 0 ? `Light weeks: aim for about ${fmtN(roundTo(top * (1 - lw.pct / 100), 0.5))} kg, ${lw.pct}% under your last normal top of ${fmtN(top)} kg (${fmtShort(p.date)}). Stop 3 or more reps short of failure.` : `Light weeks: about ${lw.pct}% under normal, stop 3 or more reps short of failure.` };
+  }
   if (c && c.week.deload) {
     const p = prevSession(ex.name, date, true);
     if (!p) return { cls: "deload", text: "Deload week: loads down 30 to 40%, stop well short of failure." };
     const top = Math.max(...workSets(p.sets).map(s => s.kg || 0));
     return { cls: "deload", text: top > 0 ? `Deload: aim for about ${fmtN(roundTo(top * 0.65, 0.5))} kg (last working top ${fmtN(top)} kg).` : "Deload: ease right off, stop well short of failure." };
   }
-  const p = prevSession(ex.name, date, true);
+  const p = prevNormal(ex.name, date);
   if (!p) return { cls: "", code: "new", text: "No history yet. Pick a load that leaves the target RIR in the tank." };
   const work = workSets(p.sets), pc = ctxFor(p.date), tgt = pc ? rirNum(pc.week.rir) : null;
   const when = fmtShort(p.date);
@@ -325,28 +350,52 @@ function progression(ex, date, c) {
   if (work.some(s => s.reps < ex.repMin)) return { cls: "low", text: `Below ${ex.repMin} reps on ${when}. Hold the load, or drop it if it happens again.` };
   return { cls: "", text: `Same load as ${when}, chase reps towards ${ex.repMax}.` };
 }
+const gymKey = (dow, name, g) => `${dow}|${name}|${gymShort(g)}`;
+function gymSwap(b, dow, name, date) { const g = gymOn(date); if (!g) return null; const p = (b.gymSwaps || {})[gymKey(dow, name, g)]; return p && date >= p.from && (!p.to || date <= p.to) ? p : null; }
+function gymOuts(date, c) { return c ? c.day.exercises.filter(ex => { const ses = S.sessions.get(date) || {}; const p = gymSwap(c.block, c.day.dow, ex.name, date); return p && p.out && !(ses.swaps && ses.swaps[ex.name]); }).map(ex => ex.name) : []; }
 function permSwap(b, dow, name, date) { const p = (b.swaps || {})[`${dow}|${name}`]; return p && date >= p.from && (!p.to || date <= p.to) ? p : null; }
 function dayExercises(date, c) {
   if (!c) return [];
   const ses = S.sessions.get(date) || {}, hidden = new Set(ses.hidden || []), adj = ses.setAdj || {};
-  const planned = c.day.exercises.filter(ex => !hidden.has(ex.name)).map(ex => {
-    let name = ex.name, how = null; const p = permSwap(c.block, c.day.dow, ex.name, date);
-    let cat = ex.cat;
-    if (p) { name = p.name; how = "block"; cat = p.cat; }
-    if (ses.swaps && ses.swaps[ex.name]) { name = ses.swaps[ex.name]; how = "today"; cat = (ses.swapCat || {})[ex.name]; }
-    return how && name !== ex.name ? { ...ex, name, cat, orig: ex.name, swap: how } : ex;
+  const folded = new Set();
+  const slot = ex => { const gp = gymSwap(c.block, c.day.dow, ex.name, date); return gp ? { p: gp, how: "gym" } : { p: permSwap(c.block, c.day.dow, ex.name, date), how: "block" }; };
+  for (const ex of c.day.exercises) { const g = ses.swaps && ses.swaps[ex.name] ? (ses.swapParts || {})[ex.name] : slot(ex).p; if (g && g.parts && g.replaces) for (const r of g.replaces) if (r !== ex.name) folded.add(r); }
+  const outs = new Set(gymOuts(date, c));
+  const planned = c.day.exercises.filter(ex => !hidden.has(ex.name) && !folded.has(ex.name) && !outs.has(ex.name)).map(ex => {
+    let name = ex.name, how = null; const sl = slot(ex), p = sl.p;
+    let cat = ex.cat, g = null;
+    if (p) { name = p.name; how = sl.how; cat = p.cat; g = p.parts ? p : null; }
+    if (ses.swaps && ses.swaps[ex.name]) { name = ses.swaps[ex.name]; how = "today"; cat = (ses.swapCat || {})[ex.name]; g = (ses.swapParts || {})[ex.name] || null; }
+    if (!how || name === ex.name) return ex;
+    const out = { ...ex, name, cat, orig: ex.name, swap: how };
+    if (g) Object.assign(out, { parts: g.parts, sets: g.sets ?? ex.sets, repMin: g.repMin ?? ex.repMin, repMax: g.repMax ?? ex.repMax, rest: g.rest ?? ex.rest, muscle: g.muscle || ex.muscle, sepW: !!g.sepW, replaces: g.replaces || [], cue: "Movements back to back, then rest", drop: false, cat: undefined });
+    return out;
   });
   const blockAdds = (c.block.adds || []).filter(a => a.dow === c.day.dow && date >= a.from && (!a.to || date <= a.to)).map(a => ({ ...a.ex, added: "block", addId: a.id }));
   const sesAdds = (ses.added || []).map(a => ({ ...a, added: "today", addId: a.id }));
   return [...planned, ...blockAdds, ...sesAdds].map(ex => adj[ex.name] ? { ...ex, sets: Math.max(1, ex.sets + adj[ex.name]), baseSets: ex.sets } : ex);
 }
+const GIANT_PRESETS = [
+  { name: "Triceps tri-set", parts: ["Tricep Rope Extension", "Rope Tricep Pushdown", "High Pulley Cable Overhead Extension"], muscle: "Triceps", sets: 3, repMin: 10, repMax: 12, rest: 60, swapOn: "Overhead Cable Triceps Ext" },
+  { name: "Cable chest, rear delt and abs tri-set", parts: ["Cable Flye", "Cable Reverse Flye", "Cable Crunch"], muscle: "Chest", sets: 3, repMin: 12, repMax: 15, rest: 60, sepW: true, gym: "Nuffield", swapOn: "Reverse Pec Deck", replaces: ["Pec Deck", "Cable Crunch"] },
+  { name: "Leg machine giant set", parts: ["Leg Extension", "Seated Leg Curl", "Hip Adduction", "Hip Abduction"], muscle: "Quads", sets: 3, repMin: 12, repMax: 15, rest: 90, sepW: true, swapOn: "Seated Leg Curl", replaces: ["Leg Extension"] }];
+const GFIELDS = ["parts", "sets", "repMin", "repMax", "rest", "muscle", "sepW", "replaces", "gym"];
+const gPick = g => Object.fromEntries(GFIELDS.filter(k => g[k] !== undefined && g[k] !== "").map(k => [k, Array.isArray(g[k]) ? [...g[k]] : g[k]]));
+function giantPresets() {
+  const m = new Map(GIANT_PRESETS.map(g => [g.name, g]));
+  for (const b of S.blocks.values()) { for (const sw of Object.values(b.swaps || {})) if (sw.parts) m.set(sw.name, sw); for (const a of b.adds || []) if (a.ex.parts) m.set(a.ex.name, a.ex); }
+  for (const ss of S.sessions.values()) { for (const [o, g] of Object.entries(ss.swapParts || {})) m.set(ss.swaps[o] || g.name, { ...g, name: ss.swaps[o] || g.name }); for (const a of ss.added || []) if (a.parts) m.set(a.name, a); }
+  return [...m.values()].filter(g => g.parts && g.parts.length >= 2);
+}
+const exNames = ex => ex.parts || [ex.name];
+function exLogged(date, ex) { return ex.parts ? Math.min(...ex.parts.map(pn => workSets(setsOn(date, pn)).length)) : workSets(setsOn(date, ex.name)).length; }
 function nextGroup(list) { const L = list.map(e => (e.group || "")[0]).filter(x => /[A-Z]/.test(x || "")).sort().pop(); return L ? String.fromCharCode(L.charCodeAt(0) + 1) : "A"; }
 function sessionStatus(date, c) {
   if (!c || c.day.type !== "weights") return "rest";
   const ses = S.sessions.get(date);
   if (ses && ses.done) return "done";
   let logged = 0, want = 0;
-  for (const ex of dayExercises(date, c)) { want += ex.sets; logged += workSets(setsOn(date, ex.name)).length; }
+  for (const ex of dayExercises(date, c)) { want += ex.sets; logged += Math.min(ex.sets, exLogged(date, ex)); }
   if (want && logged >= want) return "done";
   return logged > 0 ? "part" : (date < todayIso() ? "missed" : "todo");
 }
@@ -386,6 +435,7 @@ const toKg = lb => Math.round(lb * LB * 100) / 100;
 const toLb = kg => Math.round(kg / LB * 10) / 10;
 const exInLb = name => !!(meta("lbEx", {})[name]);
 const DEFAULT_GYMS = ["Nuffield", "Next Level Gym (NLG)"];
+const AM_GYM = "Nuffield"; // the 6:30 functional training classes are always at Nuffield
 const gymShort = g => (String(g).match(/\(([^)]+)\)\s*$/) || [])[1] || g;
 function gymList() { const g = new Set(DEFAULT_GYMS); for (const d of S.daily.values()) if (d.gym) g.add(d.gym); for (const x of meta("gymsExtra", [])) g.add(x); return [...g]; }
 const gymOn = d => (S.daily.get(d) || {}).gym || "";
@@ -409,7 +459,7 @@ function volumeFor(b, wi) {
   for (const d of weekDates(b, wi)) {
     const c = ctxFor(d); if (!c || c.block.id !== b.id) continue;
     for (const ex of dayExercises(d, c)) {
-      const n = workSets(setsOn(d, ex.name)).length; if (!n) continue;
+      const n = exNames(ex).reduce((a, nm) => a + workSets(setsOn(d, nm)).length, 0); if (!n) continue;
       for (const m of [ex.muscle, ex.muscle2]) if (m) out[m] = (out[m] || 0) + n;
     }
   }
@@ -475,12 +525,13 @@ function viewDay(date) {
     <div class="chips"><span class="chip">Week ${wi + 1} of ${block.weeks.length}</span>${day.type === "weights" ? `<span class="chip">Target RIR ${esc(week.rir)}</span>${week.dropSets ? '<span class="chip">Drop sets on</span>' : ""}` : ""}${week.deload ? '<span class="chip warn">Deload</span>' : ""}${dl.gym ? `<span class="chip">${esc(gymShort(dl.gym))}</span>` : ""}${dl.readiness != null ? `<span class="chip ${dl.readiness >= 75 ? "good" : dl.readiness < 50 ? "warn" : ""}">Readiness ${dl.readiness}, ${readinessBand(dl.readiness)}</span>` : ""}</div>
     ${day.type === "weights" && dl.readiness != null && dl.readiness < 50 && !week.deload ? `<div class="note">Readiness is ${readinessBand(dl.readiness).toLowerCase()} today. Same as your Friday rule: train, but cap everything at 2 RIR.</div>` : ""}
     ${week.note && day.type === "weights" ? `<div class="note">${esc(week.note)}</div>` : ""}
-    ${day.dow === 5 && day.type === "weights" && !week.deload ? `<div class="note">If Bootcamp has flattened you, cap everything at 2 RIR rather than skipping.</div>` : ""}</div>`;
+    ${day.dow === 5 && day.type === "weights" && !week.deload ? `<div class="note">If Bootcamp has flattened you, cap everything at 2 RIR rather than skipping.</div>` : ""}
+    ${day.type === "weights" ? `<div class="muted small" style="margin:12px 0 6px">Weights session gym${dl.gym ? "" : ". Pick one first: exercises can change with the gym"}</div><div class="chips gympick">${gymList().map(g => `<button class="chip gymchip ${dl.gym === g ? "on" : ""}" data-act="gym" data-g="${esc(g)}">${esc(g)}</button>`).join("")}<button class="chip gymchip" data-act="gym-add">+ Other</button></div>` : ""}</div>`;
   if (day.dow === ckDow(block)) { const ck = S.checkins.get(`${block.id}|${wi}`); const doneCk = ck && MEAS.some(([k]) => mVal(ck, k) != null);
     h += `<a class="btn ${doneCk ? "" : "primary"}" style="width:100%;text-align:center;margin-bottom:12px" href="#/checkin/${esc(block.id)}/${wi}">${doneCk ? "Check-in done ✓, open it" : "Weekly check-in: weigh in, measure, photos"}</a>`; }
   h += `<div class="card totals" id="day-totals">${totalsHtml(date)}</div>`;
   if (day.am && day.am !== "Rest") { const am = dl.am || {}, fa = (k, l, u) => `<label class="f"><span>${l} (${u})</span><input inputmode="numeric" data-am="${k}" value="${esc(am[k] ?? "")}"></label>`;
-    h += `<div class="card"><h3>AM session</h3>${tickBtn(dl.amDone, "am", "", esc(day.am))}<div class="muted small" style="margin:10px 0 6px">Session statistics</div><div class="grid2">${fa("mhr", "Max HR", "bpm")}${fa("ahr", "Average HR", "bpm")}${fa("mins", "Total time", "min")}${fa("kcal", "Calories burned", "kcal")}</div></div>`; }
+    h += `<div class="card"><h3>AM session <span class="chip" style="font-size:11px;padding:1px 8px;vertical-align:middle">${esc(AM_GYM)}</span></h3>${tickBtn(dl.amDone, "am", "", esc(day.am))}<div class="muted small" style="margin:10px 0 6px">Session statistics</div><div class="grid2">${fa("mhr", "Max HR", "bpm")}${fa("ahr", "Average HR", "bpm")}${fa("mins", "Total time", "min")}${fa("kcal", "Calories burned", "kcal")}</div></div>`; }
   h += day.type === "weights" ? sessionHtml(date, c) : restHtml(date, c, dl);
   h += dailyCard(date, dl, c);
   return h;
@@ -496,6 +547,7 @@ function sessionHtml(date, c) {
   let lastLetter = "";
   dayExercises(date, c).forEach((ex, i) => { const L = (ex.group || "")[0]; if (i && L !== lastLetter) h += `<div class="groupgap"></div>`; lastLetter = L; h += exCard(date, c, ex, i); });
   h += `<button class="addex" data-act="ex-add">+ Add exercise</button>`;
+  { const c0 = ctxFor(date), outs = gymOuts(date, c0); if (outs.length) h += `<div class="card small"><div class="muted" style="margin-bottom:6px">Left out at ${esc(gymShort(gymOn(date)))}</div>${outs.map(n => `<div class="hidrow"><span>${esc(n)}</span><button data-act="gym-unout" data-n="${esc(n)}">Put back</button></div>`).join("")}</div>`; }
   if ((ses.hidden || []).length) h += `<div class="card small"><div class="muted" style="margin-bottom:6px">Removed for today</div>${ses.hidden.map(n => `<div class="hidrow"><span>${esc(n)}</span><button data-act="ex-unhide" data-n="${esc(n)}">Put back</button></div>`).join("")}</div>`;
   const f = (k, l, unit) => `<label class="f"><span>${l}${unit ? ` (${unit})` : ""}</span><input inputmode="decimal" data-ses="${k}" value="${esc(ses[k] ?? "")}"></label>`;
   h += `<div class="card"><h3>Session statistics</h3><div class="grid2">${f("mhr", "Max HR", "bpm")}${f("ahr", "Average HR", "bpm")}${f("mins", "Total time", "min")}${f("kcal", "Calories burned", "kcal")}</div>
@@ -504,7 +556,54 @@ function sessionHtml(date, c) {
     <button class="${ses.done ? "" : "primary"}" data-act="ses-done" style="width:100%">${ses.done ? "Session complete ✓ (tap to undo)" : "Mark session complete"}</button></div>`;
   return h;
 }
+const swapWhen = ex => ex.swap === "today" ? "today only" : ex.swap === "gym" ? `at ${gymShort(gymOn(cur.date))}, rest of this block` : "rest of this block";
+function giantCard(date, c, ex, i) {
+  const parts = ex.parts, lb = exInLb(ex.name), U = lb ? "lb" : "kg", ses = S.sessions.get(date) || {}, wSet = (ses.warmN || {})[ex.name];
+  const got = (pn, k, n) => S.sets.get(setId(date, pn, k, n));
+  const maxN = k => Math.max(0, ...parts.flatMap(pn => setsOn(date, pn).filter(x => x.kind === k).map(x => x.n)));
+  const nW = Math.max(wSet ?? 0, maxN("w")), nS = Math.max(ex.sets, maxN("s"), 1), base = ex.baseSets ?? ex.sets;
+  const prevs = parts.map(pn => prevSession(pn, date, false));
+  const shown = x => x == null || x.kg == null ? "" : lb ? (x.lbv ?? toLb(x.kg)) : x.kg;
+  const cols = `grid-template-columns:40px minmax(0,1.2fr) repeat(${parts.length},minmax(0,1fr)) 40px`;
+  const sepCols = "grid-template-columns:40px minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr) 40px";
+  const pvSet = (pi, k, n) => prevs[pi] && prevs[pi].sets.find(y => y.kind === k && y.n === n);
+  const rowSep = (k, n, label) => {
+    const done = parts.every(pn => (got(pn, k, n) || {}).reps > 0);
+    return `<div class="row grow sepw ${k === "w" ? "warm" : ""} ${done ? "done" : ""}" data-kind="${k}" data-n="${n}" style="${sepCols}">${parts.map((pn, pi) => { const x = got(pn, k, n), pp = pvSet(pi, k, n);
+      return `<span class="lbl">${pi === 0 ? label : ""}</span><span class="gname">${pi + 1}. ${esc(pn)}</span>
+      <input inputmode="decimal" data-f="kg" data-part="${pi}" aria-label="${label} ${esc(pn)} ${U}" value="${shown(x)}" placeholder="${pp && pp.kg != null ? shown(pp) : U}">
+      <input inputmode="numeric" data-f="reps" data-part="${pi}" aria-label="${label} ${esc(pn)} reps" value="${x?.reps ?? ""}" placeholder="${pp?.reps ?? "reps"}">
+      ${pi === parts.length - 1 ? `<button class="tick" data-act="tick" aria-label="Log ${label}">✓</button>` : "<span></span>"}`; }).join("")}</div>`;
+  };
+  const row = (k, n, label) => {
+    if (ex.sepW) return rowSep(k, n, label);
+    const first = parts.map(pn => got(pn, k, n)).find(Boolean), pv0 = prevs.map(pv => pv && pv.sets.find(x => x.kind === k && x.n === n)).find(Boolean);
+    const done = parts.every(pn => (got(pn, k, n) || {}).reps > 0);
+    return `<div class="row grow ${k === "w" ? "warm" : ""} ${done ? "done" : ""}" data-kind="${k}" data-n="${n}" style="${cols}">
+      <span class="lbl">${label}${lb && first && first.kg != null ? `<span class="conv">${fmtN(first.kg, 2)}kg</span>` : ""}</span>
+      <input inputmode="decimal" data-f="kg" aria-label="${label} ${U}" value="${shown(first)}" placeholder="${pv0 && pv0.kg != null ? shown(pv0) : U}">
+      ${parts.map((pn, pi) => { const x = got(pn, k, n), pp = prevs[pi] && prevs[pi].sets.find(y => y.kind === k && y.n === n); return `<input inputmode="numeric" data-f="reps" data-part="${pi}" aria-label="${label} ${esc(pn)} reps" value="${x?.reps ?? ""}" placeholder="${pp?.reps ?? "reps"}">`; }).join("")}
+      <button class="tick" data-act="tick" aria-label="Log ${label}">✓</button></div>`;
+  };
+  let rows = ""; for (let n = 1; n <= nW; n++) rows += row("w", n, "W" + n); for (let n = 1; n <= nS; n++) rows += row("s", n, "R" + n);
+  const progs = parts.map(pn => progression({ ...ex, name: pn, parts: undefined }, date, c));
+  const tag = cls => ({ add: '<span class="chip good" style="font-size:11px;padding:1px 7px">Add load</span>', low: '<span class="chip bad" style="font-size:11px;padding:1px 7px">Below range</span>', deload: '<span class="chip warn" style="font-size:11px;padding:1px 7px">Deload</span>', light: '<span class="chip light" style="font-size:11px;padding:1px 7px">Light</span>' }[cls] || "");
+  return `<div class="card ex giant${ex.sepW ? " sep" : ""}" data-giant="1" data-sepw="${ex.sepW ? 1 : ""}" data-lb="${lb ? 1 : 0}" data-ex="${esc(ex.name)}" data-parts="${esc(JSON.stringify(parts))}" data-orig="${esc(ex.orig || ex.name)}" data-muscle="${esc(ex.muscle || "")}" data-rest="${ex.rest || 0}" data-ns="${nS}" data-nw="${nW}" data-base="${base}" data-added="${ex.added || ""}" data-addid="${esc(ex.addId || "")}">
+    <div class="top"><div class="badge">${esc(ex.group || "")}</div><div style="flex:1"><div class="name">${esc(ex.name)}</div>
+    <div class="presc">${nS} rounds × ${ex.repMin} to ${ex.repMax} reps each${nS !== base ? ` <span class="chip" style="font-size:11px;padding:1px 7px">${nS > base ? "+" : ""}${nS - base} today</span>` : ""} · rest ${ex.rest || 0}s after each round</div>
+    ${ex.added ? `<div class="presc">Added ${ex.added === "today" ? "for today" : "to this block"}</div>` : ""}
+    ${ex.replaces && ex.replaces.length ? `<div class="presc">Includes the separate ${esc(ex.replaces.join(" and "))} slot${ex.replaces.length > 1 ? "s" : ""}</div>` : ""}
+    <div class="extools"><button data-act="swap">Edit</button><button data-act="ex-remove">Remove</button></div></div></div>
+    ${ex.swap ? `<div class="note small" style="display:flex;gap:8px;align-items:center"><span style="flex:1">In place of ${esc(ex.orig)}, ${swapWhen(ex)}.</span><button data-act="unswap" data-how="${ex.swap}" style="padding:5px 10px">Undo</button></div>` : ""}
+    ${ex.sepW ? `<div class="chips" style="margin:6px 0 2px">${parts.map((pn, pi) => tag(progs[pi].cls) ? `<span class="small muted">${pi + 1}.</span>${tag(progs[pi].cls)}` : "").join(" ")}</div>` : ""}
+    <ol class="gparts">${parts.map((pn, pi) => { const pv = prevs[pi]; const last = pv ? workSets(pv.sets).map(x => `${fmtN(lb ? (x.lbv ?? toLb(x.kg)) : x.kg)}×${x.reps}`).join(", ") : ""; return `<li><b>${esc(pn)}</b> ${tag(progs[pi].cls)}${last ? `<div class="muted small">Last (${fmtShort(pv.date)}): ${esc(last)}</div>` : ""}</li>`; }).join("")}</ol>
+    <div class="rows">${ex.sepW ? `<div class="rowh" style="${sepCols}"><span></span><span>Movement</span><button class="unitbtn" data-act="unit" aria-label="Switch between kg and lb">${U} ⇄</button><span>reps</span><span></span></div>` : `<div class="rowh" style="${cols}"><span></span><button class="unitbtn" data-act="unit" aria-label="Switch between kg and lb">${U} ⇄</button>${parts.map((_, pi) => `<span>reps ${pi + 1}</span>`).join("")}<span></span></div>`}${rows}</div>
+    ${lb ? `<div class="muted small" style="margin-top:2px">Entering in lb. Each set is converted and saved in kg.</div>` : ""}
+    <div class="setctl"><span class="grp">Rounds<button data-act="set-minus" aria-label="Remove a round">−</button><b>${nS}</b><button data-act="set-plus" aria-label="Add a round">+</button></span><span class="grp">Warm-ups<button data-act="warm-minus" aria-label="Remove a warm-up round">−</button><b>${nW}</b><button data-act="warm-plus" aria-label="Add a warm-up round">+</button></span></div>
+    <div class="exfoot"><button data-act="fill">Fill ${U} from last time</button>${ex.rest ? `<button data-act="rest">Rest ${ex.rest}s</button>` : ""}</div></div>`;
+}
 function exCard(date, c, ex, i) {
+  if (ex.parts) return giantCard(date, c, ex, i);
   const sets = setsOn(date, ex.name), get = (k, n) => sets.find(s => s.kind === k && s.n === n);
   const prev = prevSession(ex.name, date, false), pget = (k, n) => prev && prev.sets.find(s => s.kind === k && s.n === n);
   const prog = progression(ex, date, c);
@@ -533,7 +632,7 @@ function exCard(date, c, ex, i) {
     <div class="presc">${nS} × ${ex.repMin} to ${ex.repMax} reps${ex.repNote ? " " + esc(ex.repNote) : ""}${nS !== base ? ` <span class="chip" style="font-size:11px;padding:1px 7px">${nS > base ? "+" : ""}${nS - base} today</span>` : ""}${drop ? " · drop set on the last set" : ""}</div>
     ${ex.cue ? `<div class="presc">${esc(ex.cue)}</div>` : ""}${ex.added ? `<div class="presc">Added ${ex.added === "today" ? "for today" : "to this block"}</div>` : ""}
     <div class="extools"><button data-act="swap">Swap</button>${howId ? `<button data-act="howto" data-id="${esc(howId)}">How to</button>` : ""}<button data-act="ex-remove">Remove</button></div></div></div>
-    ${ex.swap ? `<div class="note small" style="display:flex;gap:8px;align-items:center"><span style="flex:1">Swapped in for ${esc(ex.orig)}, ${ex.swap === "today" ? "today only" : "rest of this block"}.</span><button data-act="unswap" data-how="${ex.swap}" style="padding:5px 10px">Undo</button></div>` : ""}
+    ${ex.swap ? `<div class="note small" style="display:flex;gap:8px;align-items:center"><span style="flex:1">Swapped in for ${esc(ex.orig)}, ${swapWhen(ex)}.</span><button data-act="unswap" data-how="${ex.swap}" style="padding:5px 10px">Undo</button></div>` : ""}
     <div class="prog ${prog.cls}">${esc(prog.text)}</div>
     ${prevTxt ? `<div class="muted small">Last time (${fmtShort(prev.date)}${prevGym ? ", " + esc(gymShort(prevGym)) : ""}): ${esc(prevTxt)}</div>` : ""}
     <div class="rows"><div class="rowh"><span></span><button class="unitbtn" data-act="unit" aria-label="Switch between kg and lb">${U} ⇄</button><span>reps</span><span>RIR</span><span></span></div>${rows}</div>
@@ -558,10 +657,7 @@ function dailyCard(date, dl, c) {
   const ticked = meals.filter((_, i) => dl.meals && dl.meals[i]);
   const p = ticked.reduce((a, m) => a + (m.p || 0), 0);
   const bwLb = !!meta("bwLb", false), bwShown = dl.weight == null ? "" : bwLb ? (dl.weightLb ?? toLb(dl.weight)) : dl.weight;
-  const gyms = gymList();
   return `<div class="card"><h3>Daily log</h3>
-    <div class="muted small" style="margin-bottom:6px">Gym</div>
-    <div class="chips" style="margin:0 0 12px">${gyms.map(g => `<button class="chip gymchip ${dl.gym === g ? "on" : ""}" data-act="gym" data-g="${esc(g)}">${esc(g)}</button>`).join("")}<button class="chip gymchip" data-act="gym-add">+ Other</button></div>
     <div class="muted small" style="margin-bottom:6px">Morning scores, 0 to 100</div><div class="grid3">${f("bb", "Body Battery (AM)", "numeric")}${f("sleepScore", "Sleep score", "numeric")}${f("readiness", "Training Readiness", "numeric")}</div><div class="grid3"><label class="f"><span>Weight <button class="unitbtn" data-act="bw-unit" aria-label="Switch body weight between kg and lb">${bwLb ? "lb" : "kg"} ⇄</button></span><input inputmode="decimal" data-daily="weight" value="${esc(bwShown)}">${bwLb && dl.weight != null ? `<span class="muted small">${fmtN(dl.weight, 2)} kg</span>` : ""}</label>${f("steps", "Steps", "numeric")}${f("sleep", "Sleep h", "decimal")}</div>
     <div class="muted small" style="margin:-4px 0 8px">Weigh after the toilet, before food, same scales.</div>
     ${meals.length ? `<div class="muted small" style="margin-bottom:6px">Meals on plan ${ticked.length}/${meals.length} · about ${p} g protein</div>
@@ -664,6 +760,7 @@ function lineChart(series, opts = {}) {
   const xl = [dates[0], dates[Math.floor(dates.length / 2)], dates[dates.length - 1]].filter((v, i, a) => a.indexOf(v) === i);
   xl.forEach((d, i) => g += `<text x="${X(d)}" y="${H - 6}" font-size="10" fill="#9c9c9c" text-anchor="${i === 0 ? "start" : i === xl.length - 1 ? "end" : "middle"}">${fmtShort(d)}</text>`);
   let m = "";
+  for (const bd of opts.bands || []) { const a = bd.from < d0 ? d0 : bd.from, z = bd.to > dates[dates.length - 1] ? dates[dates.length - 1] : bd.to; if (a > z) continue; const x1 = X(a), x2 = Math.max(X(z), x1 + 4); g += `<rect x="${x1}" y="${T}" width="${x2 - x1}" height="${H - T - B}" fill="#9fd4ff" opacity=".12"/>`; }
   series.forEach(s => {
     const sp = [...s.pts].sort((a, b) => a.x.localeCompare(b.x));
     if (s.line !== false && sp.length > 1) m += `<path d="${sp.map((p, i) => (i ? "L" : "M") + X(p.x).toFixed(1) + " " + Y(p.y).toFixed(1)).join(" ")}" fill="none" style="stroke:${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
@@ -671,8 +768,25 @@ function lineChart(series, opts = {}) {
   });
   const id = "c" + (++chartSeq);
   charts.set(id, { series, dates, X, W, unit: opts.unit || "", dec });
-  const legend = series.length > 1 ? `<div class="legend">${series.map(s => `<span><i class="${s.line === false ? "dot" : ""}" style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div>` : "";
+  const bandOn = (opts.bands || []).some(bd => bd.to >= d0 && bd.from <= dates[dates.length - 1]);
+  const legend = series.length > 1 || bandOn ? `<div class="legend">${series.length > 1 || bandOn ? series.map(s => `<span><i class="${s.line === false ? "dot" : ""}" style="background:${s.color}"></i>${esc(s.name)}</span>`).join("") : ""}${bandOn ? `<span><i style="background:#9fd4ff;opacity:.35"></i>${esc(opts.bandName || "Light weeks")}</span>` : ""}</div>` : "";
   return `${legend}<div class="chartwrap" data-chart="${id}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || "chart")}">${g}${m}<line class="xh" x1="-10" x2="-10" y1="${T}" y2="${H - B}" stroke="#efefef" stroke-width="1" opacity=".5"/></svg><div class="tip"></div></div>`;
+}
+function lightBands(name) { return [...S.blocks.values()].flatMap(b => (b.light || []).filter(l => !name || !l.ex || l.ex.includes(name)).map(l => ({ from: l.from, to: l.to }))); }
+const SPINE_DEFAULT = ["Barbell Back Squat", "Romanian Deadlift", "Bulgarian Split Squat", "Standing Calf Raise", "Seated DB Overhead Press"];
+function viewLight() {
+  const today = todayIso(), c = ctxFor(today), b = c ? c.block : viewBlock();
+  const all = [...S.blocks.values()].flatMap(bl => (bl.light || []).map(l => ({ ...l, blockId: bl.id }))).sort((x, y) => y.from.localeCompare(x.from));
+  const names = b ? [...new Set(b.days.flatMap(d => d.exercises.flatMap(ex => { const p = permSwap(b, d.dow, ex.name, today); return p ? (p.parts || [p.name]) : [ex.name]; })))] : [];
+  const def = names.filter(n => SPINE_DEFAULT.includes(n) || /squat|deadlift|rdl|good morning|overhead press|military|standing calf|barbell row|bent over/i.test(n));
+  return `<div class="card"><h3>Light weeks</h3><p class="small muted">For easing off after a niggle or a busy spell. During a light period the progression prompts suggest a reduced weight, based on your last normal session, instead of asking you to add load. Once it ends, prompts carry on from your last normal session, and charts shade the light weeks so they don't read as a dip in strength.</p>
+  ${all.length ? `<table><tr><th>From</th><th>To</th><th class="n">Lighter</th><th>Applies to</th><th></th></tr>${all.map(l => `<tr><td>${fmtShort(l.from)}</td><td>${fmtShort(l.to)}</td><td class="n">${l.pct}%</td><td class="small">${l.ex ? esc(l.ex.join(", ")) : "All exercises"}</td><td><button data-act="light-del" data-id="${esc(l.id)}" data-b="${esc(l.blockId)}" style="padding:5px 10px">Delete</button></td></tr>`).join("")}</table>` : `<p class="small">No light periods set.</p>`}</div>
+  <div class="card"><h3>Add a light period</h3>
+  <div class="grid2"><label class="f"><span>From</span><input type="date" id="lw-from" value="${today}"></label><label class="f"><span>To</span><input type="date" id="lw-to" value="${addDays(today, 20)}"></label></div>
+  <label class="f"><span>How much lighter (%)</span><input id="lw-pct" inputmode="numeric" value="20"></label>
+  <div class="rate" style="margin:8px 0"><button id="lw-sel" class="on" data-act="lw-mode" data-m="sel">Selected exercises</button><button id="lw-all" data-act="lw-mode" data-m="all">All exercises</button></div>
+  <div id="lw-list"><div class="muted small" style="margin-bottom:4px">Ticked by default: the lifts that load your spine.</div>${names.map(n => `<label class="chk"><input type="checkbox" data-lwex="${esc(n)}" ${def.includes(n) ? "checked" : ""}>${esc(n)}</label>`).join("")}</div>
+  <div class="btnrow"><button class="primary" data-act="light-save">Save light period</button></div></div>`;
 }
 function chartHover(e) {
   const w = e.target.closest(".chartwrap"); if (!w) return;
@@ -711,20 +825,22 @@ function viewInsights() {
   const vol = volumeFor(b, wi), tg = b.volumeTargets || {}, maxV = Math.max(1, ...Object.keys(tg).map(k => Math.max(tg[k], vol[k] || 0)));
   h += `<div class="card"><h3>Working sets per muscle, week ${wi + 1}</h3><div class="muted small" style="margin-bottom:8px">Bar is sets logged, white line is the plan target.</div>${Object.keys(tg).map(k => `<div class="bar"><span>${esc(k)}</span><span class="track"><span class="fill" style="width:${(vol[k] || 0) / maxV * 100}%"></span><span class="tgt" style="left:calc(${tg[k] / maxV * 100}% - 1px)"></span></span><span class="n" style="text-align:right">${vol[k] || 0}/${tg[k]}</span></div>`).join("")}</div>`;
   // progression table
-  const exs = []; for (const d of b.days) for (const ex of d.exercises) { const p = permSwap(b, d.dow, ex.name, today); exs.push(p ? { ...ex, name: p.name } : ex); }
+  const exs = [];
+  for (const d of b.days) { const fold = new Set(d.exercises.flatMap(ex => { const p = permSwap(b, d.dow, ex.name, today); return p && p.parts && p.replaces ? p.replaces.filter(r => r !== ex.name) : []; }));
+    for (const ex of d.exercises) { if (fold.has(ex.name)) continue; const p = permSwap(b, d.dow, ex.name, today); if (p && p.parts) { for (const pn of p.parts) if (!exs.some(e => e.name === pn)) exs.push({ ...ex, name: pn, sets: p.sets ?? ex.sets, repMin: p.repMin ?? ex.repMin, repMax: p.repMax ?? ex.repMax }); } else exs.push(p ? { ...ex, name: p.name } : ex); } }
   const nextDates = {}; for (const d of b.days) nextDates[d.dow] = d;
   h += `<div class="card"><h3>Progression, next session</h3><table><tr><th>Exercise</th><th>Status</th><th class="n">e1RM change</th></tr>${exs.map(ex => {
     const nd = nextDateFor(b, ex.name), ctx = nd ? ctxFor(nd) : null, p = progression(ex, nd || addDays(today, 1), ctx);
     const m = exIndex().get(ex.name), ds = m ? [...m.keys()].filter(d => d >= b.startDate && d <= blockEnd(b)).sort() : [];
     let ch = "n/a"; if (ds.length > 1) { const a = bestE1(m.get(ds[0])), z = bestE1(m.get(ds[ds.length - 1])); if (a > 0 && z > 0) ch = (z >= a ? "+" : "") + fmtN((z - a) / a * 100, 1) + "%"; }
-    const lab = { add: '<span class="chip good">Add load</span>', low: '<span class="chip bad">Below range</span>', deload: '<span class="chip warn">Deload</span>' }[p.cls] || { partial: '<span class="chip warn">Incomplete</span>', new: '<span class="chip">No data</span>' }[p.code] || '<span class="chip">Chase reps</span>';
+    const lab = { add: '<span class="chip good">Add load</span>', low: '<span class="chip bad">Below range</span>', deload: '<span class="chip warn">Deload</span>', light: '<span class="chip light">Light weeks</span>' }[p.cls] || { partial: '<span class="chip warn">Incomplete</span>', new: '<span class="chip">No data</span>' }[p.code] || '<span class="chip">Chase reps</span>';
     return `<tr><td><a href="#" data-act="ins-ex" data-ex="${esc(ex.name)}">${esc(ex.name)}</a></td><td>${lab}</td><td class="n">${ch}</td></tr>`; }).join("")}</table></div>`;
   // e1RM chart
   const exName = cur.insEx || (b.keyLifts || [])[0] || (exs[0] && exs[0].name);
   const allNames = [...new Set([...exs.map(e => e.name), ...exIndex().keys()])].sort();
-  const m = exIndex().get(exName); const pts = m ? [...m.entries()].map(([d, ss]) => { const t = topSet(ss); return { x: d, y: bestE1(ss), note: t ? `${fmtN(t.kg)}×${t.reps}${t.rir != null ? " @" + t.rir : ""}` : "" }; }).filter(p => p.y > 0) : [];
+  const m = exIndex().get(exName); const pts = m ? [...m.entries()].map(([d, ss]) => { const t = topSet(ss); return { x: d, y: bestE1(ss), note: (t ? `${fmtN(t.kg)}×${t.reps}${t.rir != null ? " @" + t.rir : ""}` : "") + (lightFor(d, exName) ? " (light week)" : "") }; }).filter(p => p.y > 0) : [];
   h += `<div class="card"><h3>Estimated 1RM trend</h3><select data-act="ins-ex-sel" style="margin-bottom:8px">${allNames.map(n => `<option ${n === exName ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
-    <div class="muted small" style="margin-bottom:6px">Epley on the best working set, with RIR added to reps. All blocks.</div>${lineChart([{ name: exName, color: "var(--series-1)", pts, dots: true }], { unit: " kg", dec: 1, what: "loaded sessions", label: "Estimated 1RM for " + exName })}</div>`;
+    <div class="muted small" style="margin-bottom:6px">Epley on the best working set, with RIR added to reps. All blocks.</div>${lineChart([{ name: exName, color: "var(--series-1)", pts, dots: true }], { unit: " kg", dec: 1, what: "loaded sessions", label: "Estimated 1RM for " + exName, bands: lightBands(exName) })}</div>`;
   // adherence table
   h += `<div class="card"><h3>Adherence by check-in period</h3><div class="muted small" style="margin-bottom:6px">Each period is the 7 days ending on check-in day.</div><table><tr><th>To</th><th class="n">Weights</th><th class="n">AM</th><th class="n">Meals</th><th class="n">Steps</th><th class="n">Avg kg</th></tr>${b.weeks.map((w, i) => { const s = weekStats(b, i, ckDates(b, i)); return `<tr><td>${fmtShort(ckDate(b, i))}</td><td class="n">${s.weights}/${s.weightsWant}</td><td class="n">${s.am}/${s.amWant}</td><td class="n">${s.meals}/${s.mealsWant}</td><td class="n">${s.steps}/7</td><td class="n">${s.avg ? fmtN(s.avg, 1) : "n/a"}</td></tr>`; }).join("")}</table></div>`;
   // recovery scores
@@ -761,7 +877,7 @@ function viewMore() {
   const preview = TARGET === "artifact" ? `<div class="card"><h3>Preview build</h3><p class="small">This is the development copy that runs inside Claude. ${MEMORY_ONLY ? "Storage is blocked here, so data lasts until you close it." : "Data entered here stays in this browser only, is separate from the app on your phone, and can be cleared."} Use it to try changes, not to keep your real logs.</p>
     <div class="btnrow"><button data-act="demo">Load demo data</button><button class="danger" data-act="wipe">Reset preview</button></div></div>` : "";
   const days = lb ? diffDays(todayIso(), lb.slice(0, 10)) : null;
-  return preview + `<div class="card"><h3>Training methods</h3><p class="muted small">Warm-up rule, the 9 day split, top and back-off sets, and the intensity techniques you may use.</p><a class="btn primary" href="#/methods">Open training methods</a></div><div class="card"><h3>Exercise catalogue</h3><p class="muted small">Over 800 exercises with instructions and photos. Search by muscle or equipment.</p><a class="btn primary" href="#/catalog">Browse exercises</a></div><div class="card"><h3>Training blocks</h3><p class="muted small">Add future blocks, clone this one forward, or edit exercises and meals.</p><a class="btn primary" href="#/blocks">Manage blocks</a></div>
+  return preview + `<div class="card"><h3>Training methods</h3><p class="muted small">Warm-up rule, the 9 day split, top and back-off sets, and the intensity techniques you may use.</p><a class="btn primary" href="#/methods">Open training methods</a></div><div class="card"><h3>Light weeks</h3><p class="muted small">Ease off for a few weeks after a niggle. Prompts suggest reduced weights and charts mark the period.${lightAny(todayIso()) ? ' <span class="chip light">On now</span>' : ""}</p><a class="btn" href="#/light">Set light weeks</a></div><div class="card"><h3>Exercise catalogue</h3><p class="muted small">Over 800 exercises with instructions and photos. Search by muscle or equipment.</p><a class="btn primary" href="#/catalog">Browse exercises</a></div><div class="card"><h3>Training blocks</h3><p class="muted small">Add future blocks, clone this one forward, or edit exercises and meals.</p><a class="btn primary" href="#/blocks">Manage blocks</a></div>
   <div class="card"><h3>History</h3><p class="muted small">Every logged session. Open to edit, or delete a day's log.</p><div class="btnrow" style="margin-top:0"><a class="btn" href="#/history">Open history</a><a class="btn" href="#/import">Import from CSV or photo</a></div></div>
   ${canSync() ? `<div class="card"><h3>Sync with GitHub</h3>${syncCfg() ? `<div class="chips"><span class="chip ${meta("syncErr", null) && !/^Offline/.test(meta("syncErr", "")) ? "bad" : "good"}">${meta("syncErr", null) ? (/^Offline/.test(meta("syncErr", "")) ? "Offline" : "Sync problem") : "Synced " + esc(agoText(meta("syncLast")))}</span></div>` : `<p class="muted small">Share your logs between devices through a private GitHub repo.</p>`}<a class="btn ${syncCfg() ? "" : "primary"}" href="#/sync">${syncCfg() ? "Sync settings" : "Set up sync"}</a></div>` : ""}
   <div class="card"><h3>Backup</h3><p class="small ${days == null || days > 7 ? "" : "muted"}">${lb ? `Last backup ${days === 0 ? "today" : days + " days ago"}.` : "No backup yet."} ${syncCfg() ? "Sync keeps a copy on GitHub, but a monthly backup file is still a good idea." : "Data lives on this device only, so back up weekly."}</p>
@@ -884,18 +1000,20 @@ function knownNames() { const k = new Set(); for (const b of S.blocks.values()) 
 const catRow = (e, attr, on) => `<button class="tickitem ${on ? "on" : ""}" ${attr} style="padding:9px 10px;margin-bottom:6px"><span class="t"><b>${esc(e.n)}</b><div class="muted small">${esc(e.g)}${e.e ? " · " + esc(e.e) : ""}${e.c !== "strength" ? " · " + esc(e.c) : ""}</div></span></button>`;
 
 // shared picker: swap and "add from catalogue"
-async function pickExercise({ title, intro, muscle, orig, current, scope, okLabel, prescribe, scopeLabels }) {
+async function pickExercise({ title, intro, muscle, orig, current, scope, okLabel, prescribe, scopeLabels, giantBtn, gym }) {
   try { await loadCat(); } catch (e) { toast("Couldn't load the exercise catalogue"); }
   return new Promise(res => {
     const m = $("#modal"), sh = $("#modal-sheet"), known = knownNames();
     let sel = null, sc = "today";
     sh.innerHTML = `<h3>${esc(title)}</h3>${intro ? `<p class="small muted">${intro}</p>` : ""}
       ${orig && orig !== current ? `<button class="tickitem" id="pk-orig" style="margin-bottom:8px"><span class="t">Back to the planned ${esc(orig)}</span></button>` : ""}
+      ${giantBtn ? `<button class="tickitem" id="pk-giant" style="margin-bottom:8px"><span class="t"><b>${esc(giantBtn)}</b><div class="muted small">Several movements back to back, one rest</div></span></button>` : ""}
       <input id="pk-q" placeholder="Search ${CAT ? CAT.ex.length : ""} exercises" autocomplete="off" style="margin-bottom:8px">
       <div id="pk-list" style="max-height:40vh;overflow:auto"></div>
       ${prescribe ? `<div class="grid3" style="margin-top:8px"><label class="f"><span>Sets</span><input id="pk-sets" inputmode="numeric" value="3"></label><label class="f"><span>Rep min</span><input id="pk-rmin" inputmode="numeric" value="10"></label><label class="f"><span>Rep max</span><input id="pk-rmax" inputmode="numeric" value="12"></label></div>` : ""}
-      ${scope ? `<div class="rate" style="margin-top:8px"><button id="pk-today" class="on">${esc((scopeLabels || [])[0] || "Just today")}</button><button id="pk-block">${esc((scopeLabels || [])[1] || "Rest of this block")}</button></div>` : ""}
-      <div class="btnrow"><button class="primary" id="m-ok">${esc(okLabel || "Choose")}</button><button id="m-cancel">Cancel</button></div>`;
+      ${scope && gym ? `<button class="tickitem" id="pk-out" style="margin-top:8px"><span class="t">Leave it out at ${esc(gymShort(gym))}<div class="muted small">Every week, whenever ${esc(gymShort(gym))} is the gym for the day</div></span></button>` : ""}
+      <div class="sheetfoot">${scope ? `<div class="rate" style="margin:0 0 8px"><button id="pk-today" class="on">${esc((scopeLabels || [])[0] || "Just today")}</button><button id="pk-block">${esc((scopeLabels || [])[1] || "Rest of this block")}</button>${gym ? `<button id="pk-gym">At ${esc(gymShort(gym))} only</button>` : ""}</div>` : ""}
+      <div class="btnrow"><button class="primary" id="m-ok">${esc(okLabel || "Choose")}</button><button id="m-cancel">Cancel</button></div></div>`;
     m.style.display = "flex";
     const list = () => {
       const q = $("#pk-q").value.trim(); let h = "";
@@ -912,7 +1030,8 @@ async function pickExercise({ title, intro, muscle, orig, current, scope, okLabe
       list();
     };
     if ($("#pk-orig")) $("#pk-orig").onclick = () => done({ name: orig, scope: sc });
-    if (scope) { $("#pk-today").onclick = () => { sc = "today"; $("#pk-today").classList.add("on"); $("#pk-block").classList.remove("on"); }; $("#pk-block").onclick = () => { sc = "block"; $("#pk-block").classList.add("on"); $("#pk-today").classList.remove("on"); }; }
+    if ($("#pk-giant")) $("#pk-giant").onclick = () => done({ giant: true });
+    if (scope) { const setSc = v => { sc = v; for (const k of ["today", "block", "gym"]) { const e = $("#pk-" + k); if (e) e.classList.toggle("on", k === v); } }; $("#pk-today").onclick = () => setSc("today"); $("#pk-block").onclick = () => setSc("block"); if ($("#pk-gym")) $("#pk-gym").onclick = () => setSc("gym"); if ($("#pk-out")) $("#pk-out").onclick = () => done({ out: true }); }
     const done = v => { m.style.display = "none"; res(v); };
     $("#m-ok").onclick = () => {
       if (!sel || !sel.name) return toast("Pick an exercise first");
@@ -922,8 +1041,39 @@ async function pickExercise({ title, intro, muscle, orig, current, scope, okLabe
     $("#m-cancel").onclick = () => done(null);
   });
 }
+function giantModal({ title, start, scope, scopeLabels, okLabel, others, gymNow }) {
+  return new Promise(res => {
+    const m = $("#modal"), sh = $("#modal-sheet"), presets = giantPresets().sort((a, z) => (z.gym && gymNow && gymShort(gymNow) === gymShort(z.gym) ? 1 : 0) - (a.gym && gymNow && gymShort(gymNow) === gymShort(a.gym) ? 1 : 0));
+    const all = [...new Set([...(CAT ? CAT.ex.map(e => e.n) : []), ...planNames(), ...exIndex().keys(), ...presets.flatMap(g => g.parts)])].sort();
+    let g = { name: "", parts: ["", "", ""], sets: 3, repMin: 10, repMax: 12, rest: 60, sepW: false, replaces: [], ...(start || {}) }, sc = "today";
+    const draw = () => {
+      sh.innerHTML = `<h3>${esc(title)}</h3><p class="small muted">Two to four movements done back to back, then one rest. You log one weight per round and the reps for each movement.</p>
+      ${presets.length ? `<div class="muted small" style="margin-bottom:4px">Saved</div><div class="chips" style="margin-bottom:10px">${presets.map((x, i) => `<button class="chip gymchip" data-pre="${i}">${esc(x.name)}${x.gym ? ` <span class="muted">(${esc(gymShort(x.gym))})</span>` : ""}</button>`).join("")}</div>` : ""}
+      <label class="f"><span>Name</span><input id="gs-name" value="${esc(g.name)}" placeholder="Triceps tri-set"></label>
+      ${[0, 1, 2, 3].map(i => `<label class="f"><span>Movement ${i + 1}${i >= 2 ? " (optional)" : ""}</span><input list="gs-list" data-gp="${i}" value="${esc(g.parts[i] || "")}" autocomplete="off"></label>`).join("")}<datalist id="gs-list">${all.map(n => `<option>${esc(n)}</option>`).join("")}</datalist>
+      <label class="chk"><input type="checkbox" id="gs-sep" ${g.sepW ? "checked" : ""}>Separate weight for each movement <span class="muted small">(for different machines or stacks)</span></label>
+      ${others && others.length ? `<div class="muted small" style="margin:8px 0 4px">Fold these into the set, hiding their separate slot:</div>${others.map(o => `<label class="chk"><input type="checkbox" data-fold="${esc(o)}" ${(g.replaces || []).includes(o) ? "checked" : ""}>${esc(o)}</label>`).join("")}` : ""}
+      <div class="grid4"><label class="f"><span>Rounds</span><input id="gs-sets" inputmode="numeric" value="${g.sets}"></label><label class="f"><span>Rep min</span><input id="gs-rmin" inputmode="numeric" value="${g.repMin}"></label><label class="f"><span>Rep max</span><input id="gs-rmax" inputmode="numeric" value="${g.repMax}"></label><label class="f"><span>Rest s</span><input id="gs-rest" inputmode="numeric" value="${g.rest}"></label></div>
+      <div class="sheetfoot">${scope ? `<div class="rate" style="margin:0 0 8px"><button id="gs-today" class="${sc === "today" ? "on" : ""}">${esc((scopeLabels || [])[0] || "Just today")}</button><button id="gs-block" class="${sc === "block" ? "on" : ""}">${esc((scopeLabels || [])[1] || "Rest of this block")}</button>${gymNow && others ? `<button id="gs-gym" class="${sc === "gym" ? "on" : ""}">At ${esc(gymShort(gymNow))} only</button>` : ""}</div>` : ""}
+      <div class="btnrow"><button class="primary" id="m-ok">${esc(okLabel || "Save")}</button><button id="m-cancel">Cancel</button></div></div>`;
+      $$("[data-pre]", sh).forEach(b => b.onclick = () => { read(); g = { ...g, ...presets[+b.dataset.pre], parts: [...presets[+b.dataset.pre].parts] }; draw(); });
+      if (scope) { $("#gs-today").onclick = () => { read(); sc = "today"; draw(); }; $("#gs-block").onclick = () => { read(); sc = "block"; draw(); }; if ($("#gs-gym")) $("#gs-gym").onclick = () => { read(); sc = "gym"; draw(); }; }
+      $("#m-ok").onclick = () => {
+        read(); const parts = g.parts.map(x => x.trim()).filter(Boolean);
+        if (parts.length < 2) return toast("Add at least two movements");
+        if (new Set(parts).size !== parts.length) return toast("Each movement needs a different name");
+        if (!(g.sets >= 1 && g.repMin >= 1 && g.repMax >= g.repMin)) return toast("Check the rounds and rep range");
+        done({ name: g.name.trim() || (parts.length === 3 ? "Tri-set" : "Giant set"), parts, sets: g.sets, repMin: g.repMin, repMax: g.repMax, rest: g.rest || 0, muscle: g.muscle, sepW: !!g.sepW, replaces: others ? (g.replaces || []).filter(o => others.includes(o)) : [], gym: g.gym, scope: sc });
+      };
+      $("#m-cancel").onclick = () => done(null);
+    };
+    const read = () => { if (!$("#gs-name")) return; g.name = $("#gs-name").value; g.parts = [0, 1, 2, 3].map(i => $(`[data-gp="${i}"]`).value); g.sets = num($("#gs-sets").value); g.repMin = num($("#gs-rmin").value); g.repMax = num($("#gs-rmax").value); g.rest = num($("#gs-rest").value); g.sepW = $("#gs-sep").checked; if (others) g.replaces = $$("[data-fold]", sh).filter(x => x.checked).map(x => x.dataset.fold); };
+    const done = v => { m.style.display = "none"; res(v); };
+    m.style.display = "flex"; draw();
+  });
+}
 function swapModal(current, orig, muscle) {
-  return pickExercise({ title: `Swap ${current}`, intro: `Kit taken or broken? Sets, reps, rest and superset stay the same, and progression follows the new exercise's own history.`, muscle, orig, current, scope: true, okLabel: "Swap" });
+  return pickExercise({ title: `Swap ${current}`, intro: `Kit taken or broken? Sets, reps, rest and superset stay the same, and progression follows the new exercise's own history.`, muscle, orig, current, scope: true, okLabel: "Swap", giantBtn: "Turn into a tri-set or giant set", gym: gymOn(cur.date) });
 }
 
 /* ---------- views: training methods ---------- */
@@ -996,14 +1146,24 @@ async function moveSets(date, from, to) {
   if (from === to) return;
   for (const s of [...S.sets.values()]) if (s.date === date && s.ex === from) { await remove("sets", s.id); const id = setId(date, to, s.kind, s.n); await save("sets", { ...s, id, ex: to }); }
 }
-async function applySwap(date, orig, current, name, scope, cat) {
+async function endGymSwap(date, orig) {
+  const c = ctxFor(date), b = clone(c.block), key = gymKey(c.day.dow, orig, gymOn(date)), p = (b.gymSwaps || {})[key]; if (!p) return;
+  if (p.from < date) p.to = addDays(date, -1); else delete b.gymSwaps[key];
+  await save("blocks", b);
+}
+async function applySwap(date, orig, current, name, scope, cat, giant) {
   const c = ctxFor(date); if (!c) return;
-  await moveSets(date, current, name);
-  await updSession(date, s => { if (s.swaps) delete s.swaps[orig]; if (s.swapCat) delete s.swapCat[orig]; if (scope === "today" && name !== orig) { s.swaps = s.swaps || {}; s.swaps[orig] = name; if (cat) { s.swapCat = s.swapCat || {}; s.swapCat[orig] = cat; } } });
+  if (!giant) await moveSets(date, current, name);
+  await updSession(date, s => { if (s.swaps) delete s.swaps[orig]; if (s.swapCat) delete s.swapCat[orig]; if (s.swapParts) delete s.swapParts[orig];
+    if (scope === "today" && name !== orig) { s.swaps = s.swaps || {}; s.swaps[orig] = name; if (cat) { s.swapCat = s.swapCat || {}; s.swapCat[orig] = cat; } if (giant) { s.swapParts = { ...(s.swapParts || {}), [orig]: giant }; } } });
+  if (scope === "gym") {
+    const b = clone(c.block); b.gymSwaps = b.gymSwaps || {}; const key = gymKey(c.day.dow, orig, gymOn(date));
+    b.gymSwaps[key] = { name, from: date, ...(cat ? { cat } : {}), ...(giant || {}) }; await save("blocks", b); return;
+  }
   if (scope === "block" || name === orig) {
     const b = clone(c.block); b.swaps = b.swaps || {}; const key = `${c.day.dow}|${orig}`, p = b.swaps[key];
     if (name === orig) { if (p && p.from < date) p.to = addDays(date, -1); else delete b.swaps[key]; }
-    else b.swaps[key] = cat ? { name, from: date, cat } : { name, from: date };
+    else b.swaps[key] = { name, from: date, ...(cat ? { cat } : {}), ...(giant || {}) };
     await save("blocks", b);
   }
 }
@@ -1197,7 +1357,22 @@ function beep() { try { ac = ac || new AudioContext(); const o = ac.createOscill
 setInterval(tickTimer, 250);
 
 /* ---------- actions ---------- */
+async function saveGiantRow(rowEl) {
+  const card = rowEl.closest(".ex"), parts = JSON.parse(card.dataset.parts), kind = rowEl.dataset.kind, n = Number(rowEl.dataset.n), date = cur.date, lb = card.dataset.lb === "1", c = ctxFor(date);
+  const sep = card.dataset.sepw === "1", w0 = sep ? null : num(rowEl.querySelector('[data-f="kg"]').value);
+  let all = true;
+  for (let pi = 0; pi < parts.length; pi++) {
+    const w = sep ? num(rowEl.querySelector(`[data-f="kg"][data-part="${pi}"]`).value) : w0, kg = w == null ? null : lb ? toKg(w) : w;
+    const reps = num(rowEl.querySelector(`[data-f="reps"][data-part="${pi}"]`).value), id = setId(date, parts[pi], kind, n);
+    if (reps == null && w == null) { if (S.sets.has(id)) await remove("sets", id); all = false; continue; }
+    if (!(reps > 0)) all = false;
+    const rec = { id, date, blockId: c ? c.block.id : null, ex: parts[pi], kind, n, kg, reps, rir: null, giant: card.dataset.ex, ts: Date.now() }; if (lb && w != null) rec.lbv = w;
+    await save("sets", rec);
+  }
+  rowEl.classList.toggle("done", all);
+}
 async function saveRow(rowEl) {
+  if (rowEl.closest(".ex").dataset.giant) return saveGiantRow(rowEl);
   const card = rowEl.closest(".ex"), ex = card.dataset.ex, kind = rowEl.dataset.kind, n = Number(rowEl.dataset.n), date = cur.date;
   const v = f => { const el = rowEl.querySelector(`[data-f="${f}"]`); return el ? num(el.value) : null; };
   const w = v("kg"), reps = v("reps"), rir = v("rir"), id = setId(date, ex, kind, n), lb = card.dataset.lb === "1";
@@ -1278,40 +1453,63 @@ document.addEventListener("click", async e => {
     case "tick": {
       const row = el.closest(".row"), card = el.closest(".ex");
       // empty row: copy placeholders (same as last time) as a quick log
-      for (const f of ["kg", "reps", "rir"]) { const inp = row.querySelector(`[data-f="${f}"]`); if (inp && inp.value === "" && num(inp.placeholder) != null) inp.value = inp.placeholder; }
+      for (const inp of row.querySelectorAll("input")) if (inp.value === "" && num(inp.placeholder) != null) inp.value = inp.placeholder;
       const reps = row.querySelector('[data-f="reps"]');
       if (!num(reps.value)) { reps.focus(); toast("Enter reps first"); return; }
       await saveRow(row);
       const rest = Number(card.dataset.rest); if (rest > 0 && row.dataset.kind !== "w") startRest(rest, nextLabel(card));
       break;
     }
-    case "fill": { const card = el.closest(".ex"); for (const r of $$(".row", card)) { const k = r.querySelector('[data-f="kg"]'); if (k.value === "" && num(k.placeholder) != null) { k.value = k.placeholder; await saveRow(r); } } break; }
+    case "lw-mode": { const all = el.dataset.m === "all"; $("#lw-all").classList.toggle("on", all); $("#lw-sel").classList.toggle("on", !all); $("#lw-list").style.display = all ? "none" : ""; break; }
+    case "light-save": {
+      const from = $("#lw-from").value, to = $("#lw-to").value, pct = num($("#lw-pct").value), all = $("#lw-all").classList.contains("on");
+      if (!isValidDate(from) || !isValidDate(to) || to < from) return toast("Check the dates");
+      if (!(pct > 0 && pct < 90)) return toast("Pick a percentage between 1 and 89");
+      const ex = all ? null : $$("[data-lwex]").filter(x => x.checked).map(x => x.dataset.lwex);
+      if (ex && !ex.length) return toast("Tick at least one exercise, or choose All exercises");
+      const c = ctxFor(from) || ctxFor(todayIso()), b = clone(c ? c.block : viewBlock()); if (!b) return toast("No block to attach this to");
+      b.light = [...(b.light || []), { id: "lw-" + Date.now().toString(36), from, to, pct, ex }]; await save("blocks", b);
+      toast(`Light weeks set, ${fmtShort(from)} to ${fmtShort(to)}`); render(true); break;
+    }
+    case "light-del": { const b = clone(S.blocks.get(el.dataset.b)); if (!b) return; if (!(await confirmAsk("Delete this light period?"))) return; b.light = (b.light || []).filter(l => l.id !== el.dataset.id); await save("blocks", b); render(true); break; }
+    case "fill": { const card = el.closest(".ex"); for (const r of $$(".row", card)) { let ch = false; for (const k of r.querySelectorAll('[data-f="kg"]')) if (k.value === "" && num(k.placeholder) != null) { k.value = k.placeholder; ch = true; } if (ch) await saveRow(r); } break; }
     case "unit": { const name = el.closest(".ex").dataset.ex, m = { ...meta("lbEx", {}) }; if (m[name]) delete m[name]; else m[name] = true; await setMeta("lbEx", m); toast(`${name}: entering in ${m[name] ? "lb" : "kg"}`); render(true); break; }
     case "bw-unit": e.preventDefault(); await setMeta("bwLb", !meta("bwLb", false)); render(true); break;
-    case "gym": { const g = el.dataset.g; await updDaily(date, d => { d.gym = d.gym === g ? "" : g; }); render(true); break; }
+    case "gym": {
+      const g = el.dataset.g, c = ctxFor(date), before = c ? dayExercises(date, c) : [];
+      await updDaily(date, d => { d.gym = d.gym === g ? "" : g; });
+      if (c) { const after = dayExercises(date, c), moved = [];
+        for (const a of before) { if (a.parts || a.added) continue; const o = a.orig || a.name, z = after.find(e => (e.orig || e.name) === o && !e.added);
+          if (z && !z.parts && z.name !== a.name && setsOn(date, a.name).length && !after.some(e => e.name === a.name)) { await moveSets(date, a.name, z.name); moved.push(z.name); } }
+        if (moved.length) toast("Logged sets moved to " + moved.join(", ")); }
+      render(true); break;
+    }
     case "gym-add": { const r = await ask("Add a gym", [{ label: "Gym name", value: "" }], "Add"); if (!r || !r[0].trim()) return; const g = r[0].trim(); await setMeta("gymsExtra", [...new Set([...meta("gymsExtra", []), g])]); await updDaily(date, d => { d.gym = g; }); render(true); break; }
     case "set-plus": case "set-minus": case "warm-plus": case "warm-minus": {
       const card = el.closest(".ex"), name = card.dataset.ex, warm = act.startsWith("warm"), plus = act.endsWith("plus");
       const n = Number(warm ? card.dataset.nw : card.dataset.ns), base = Number(card.dataset.base), next = n + (plus ? 1 : -1);
       if (next < (warm ? 0 : 1)) return toast(warm ? "No warm-up sets to remove" : "An exercise needs at least one set. Use Remove to drop it for today.");
-      if (!plus) { const id = setId(date, name, warm ? "w" : "s", n), st = S.sets.get(id); if (st && (st.reps > 0 || st.kg != null)) { if (!(await confirmAsk(`Delete ${warm ? "W" : "S"}${n} (${st.kg ?? "no weight"}${st.kg != null ? " kg" : ""} × ${st.reps ?? "?"})?`))) return; } if (st) await remove("sets", id); }
+      if (!plus) { const names = card.dataset.parts ? JSON.parse(card.dataset.parts) : [name], recs = names.map(nm => S.sets.get(setId(date, nm, warm ? "w" : "s", n))).filter(Boolean);
+        const st = recs[0]; if (st && recs.some(x => x.reps > 0 || x.kg != null)) { if (!(await confirmAsk(`Delete ${warm ? "W" : card.dataset.parts ? "R" : "S"}${n} (${st.kg ?? "no weight"}${st.kg != null ? " kg" : ""} × ${recs.map(x => x.reps ?? "?").join("/")})?`))) return; }
+        for (const x of recs) await remove("sets", x.id); }
       await updSession(date, ss => { if (warm) { ss.warmN = { ...(ss.warmN || {}), [name]: next }; } else { const a = { ...(ss.setAdj || {}) }; if (next === base) delete a[name]; else a[name] = next - base; ss.setAdj = a; } });
       render(true); break;
     }
     case "ex-add": {
       const c = ctxFor(date); if (!c) return;
-      const r = await pickExercise({ title: "Add an exercise", intro: "Search the catalogue or type a name. Choose whether it's just for today or for every " + ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][c.day.dow] + " for the rest of this block.", prescribe: true, scope: true, okLabel: "Add", scopeLabels: ["Just today", "Every " + ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][c.day.dow] + " this block"] });
+      let r = await pickExercise({ giantBtn: "Add a tri-set or giant set", title: "Add an exercise", intro: "Search the catalogue or type a name. Choose whether it's just for today or for every " + ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][c.day.dow] + " for the rest of this block.", prescribe: true, scope: true, okLabel: "Add", scopeLabels: ["Just today", "Every " + ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][c.day.dow] + " this block"] });
+      if (r && r.giant) { const g = await giantModal({ title: "Add a tri-set or giant set", start: giantPresets()[0] ? { ...giantPresets()[0], parts: [...giantPresets()[0].parts] } : null, scope: true, scopeLabels: ["Just today", "Every " + ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][c.day.dow] + " this block"], okLabel: "Add", gymNow: gymOn(date) }); if (!g) return; r = { ...g, group: g.muscle }; }
       if (!r) return;
       const list = dayExercises(date, c);
       if (list.some(e => e.name === r.name)) return toast(r.name + " is already in this session");
-      const ex = { group: nextGroup(list), name: r.name, cat: r.cat, sets: r.sets, repMin: r.repMin, repMax: r.repMax, rest: 60, cue: "", muscle: MUSCLES.includes(r.group) ? r.group : "", drop: false };
+      const ex = { group: nextGroup(list), name: r.name, cat: r.cat, sets: r.sets, repMin: r.repMin, repMax: r.repMax, rest: r.parts ? r.rest : 60, cue: "", muscle: MUSCLES.includes(r.group) ? r.group : "", drop: false, ...(r.parts ? { parts: r.parts, sepW: !!r.sepW } : {}) };
       if (r.scope === "block") { const b = clone(c.block); b.adds = [...(b.adds || []), { id: uid("add"), dow: c.day.dow, from: date, ex }]; await save("blocks", b); }
       else await updSession(date, ss => { ss.added = [...(ss.added || []), { id: uid("add"), ...ex }]; });
       toast(`Added ${r.name}${r.scope === "block" ? " to every " + ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][c.day.dow] : " for today"}`); render(true); break;
     }
     case "ex-remove": {
       const card = el.closest(".ex"), name = card.dataset.ex, added = card.dataset.added, addId = card.dataset.addid, c = ctxFor(date);
-      const logged = [...S.sets.values()].filter(x => x.date === date && x.ex === name);
+      const nms = card.dataset.parts ? JSON.parse(card.dataset.parts) : [name], logged = [...S.sets.values()].filter(x => x.date === date && nms.includes(x.ex));
       const q = added === "block" ? `Remove ${name} from today and future ${["", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"][c.day.dow]}? Earlier sessions keep it.` : `Remove ${name} from today's session?`;
       if (!(await confirmAsk(q + (logged.length ? ` The ${logged.length} set${logged.length === 1 ? "" : "s"} logged for it today will be deleted.` : "")))) return;
       for (const x of logged) await remove("sets", x.id);
@@ -1320,9 +1518,21 @@ document.addEventListener("click", async e => {
       else await updSession(date, ss => { ss.hidden = [...new Set([...(ss.hidden || []), card.dataset.orig])]; });
       render(true); break;
     }
+    case "gym-unout": { { const c = ctxFor(date), cl = dayExercises(date, c).find(e => e.name === el.dataset.n); if (cl) return toast(`${el.dataset.n} is already in today's session, in place of ${cl.orig || cl.name}. Undo that swap first.`); }
+      await endGymSwap(date, el.dataset.n); toast(`${el.dataset.n} back in at ${gymShort(gymOn(date))}`); render(true); break; }
     case "ex-unhide": { const n = el.dataset.n; await updSession(date, ss => { ss.hidden = (ss.hidden || []).filter(x => x !== n); }); render(true); break; }
     case "swap": {
-      const card = el.closest(".ex");
+      const card = el.closest(".ex"), c0 = ctxFor(date), dayLbl = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][c0.day.dow];
+      if (card.dataset.giant) {
+        const cur0 = dayExercises(date, c0).find(e => e.name === card.dataset.ex) || {};
+        const others = card.dataset.added ? null : c0.day.exercises.map(e => e.name).filter(n => n !== card.dataset.orig);
+        const g = await giantModal({ title: "Edit " + card.dataset.ex, start: { name: cur0.name, parts: [...cur0.parts], sets: cur0.baseSets ?? cur0.sets, repMin: cur0.repMin, repMax: cur0.repMax, rest: cur0.rest, muscle: cur0.muscle, sepW: cur0.sepW, replaces: cur0.replaces || [] }, scope: !card.dataset.added, scopeLabels: ["Just today", "Every " + dayLbl + " this block"], others, gymNow: gymOn(date) }); if (!g) return;
+        const fields = gPick({ ...g, muscle: g.muscle || card.dataset.muscle });
+        if (card.dataset.added === "today") await updSession(date, ss => { ss.added = (ss.added || []).map(a => a.id === card.dataset.addid ? { ...a, name: g.name, ...fields } : a); });
+        else if (card.dataset.added === "block") { const b = clone(c0.block); b.adds = (b.adds || []).map(a => a.id === card.dataset.addid ? { ...a, ex: { ...a.ex, name: g.name, ...fields } } : a); await save("blocks", b); }
+        else await applySwap(date, card.dataset.orig, card.dataset.ex, g.name, g.scope, null, fields);
+        toast("Saved " + g.name); render(true); break;
+      }
       if (card.dataset.added) {
         const r = await pickExercise({ title: `Change ${card.dataset.ex}`, muscle: card.dataset.muscle, current: card.dataset.ex, okLabel: "Change" }); if (!r) return;
         const c = ctxFor(date), id = card.dataset.addid; await moveSets(date, card.dataset.ex, r.name);
@@ -1331,14 +1541,41 @@ document.addEventListener("click", async e => {
         render(true); break;
       }
       const r = await swapModal(card.dataset.ex, card.dataset.orig, card.dataset.muscle);
-      if (!r) return; await applySwap(date, card.dataset.orig, card.dataset.ex, r.name, r.scope, r.cat);
-      toast(r.name === card.dataset.orig ? "Back to the plan" : `Swapped to ${r.name}${r.scope === "block" ? " for the rest of the block" : " for today"}`); render(true); break;
+      if (r && r.giant) {
+        const ps = giantPresets(), pre = ps.find(g => g.swapOn === card.dataset.orig) || ps.find(g => g.muscle && g.muscle === card.dataset.muscle);
+        const others = c0.day.exercises.map(e => e.name).filter(n => n !== card.dataset.orig);
+        const g = await giantModal({ title: "Tri-set or giant set in place of " + card.dataset.ex, start: pre ? { ...pre, parts: [...pre.parts], replaces: [...(pre.replaces || [])] } : { parts: [card.dataset.ex, "", ""], muscle: card.dataset.muscle }, scope: true, scopeLabels: ["Just today", "Every " + dayLbl + " this block"], okLabel: "Use it", others, gymNow: gymOn(date) });
+        if (!g) return;
+        await applySwap(date, card.dataset.orig, card.dataset.ex, g.name, g.scope, null, gPick({ ...g, muscle: g.muscle || card.dataset.muscle }));
+        toast(`${g.name} in place of ${card.dataset.orig}${g.scope === "block" ? " every " + dayLbl : g.scope === "gym" ? " at " + gymShort(gymOn(date)) : " today"}`); render(true); break;
+      }
+      if (!r) return;
+      const gymNm = gymShort(gymOn(date));
+      if (r.out) {
+        const nms = card.dataset.parts ? JSON.parse(card.dataset.parts) : [card.dataset.ex], logged = [...S.sets.values()].filter(x => x.date === date && nms.includes(x.ex) && (x.reps > 0 || x.kg != null));
+        if (logged.length && !(await confirmAsk(`Leave ${card.dataset.orig} out at ${gymNm}? The ${logged.length} set${logged.length === 1 ? "" : "s"} logged for it today will be deleted.`))) return;
+        for (const x of logged) await remove("sets", x.id);
+        const b = clone(c0.block); b.gymSwaps = b.gymSwaps || {}; b.gymSwaps[gymKey(c0.day.dow, card.dataset.orig, gymOn(date))] = { out: true, name: card.dataset.orig, from: date }; await save("blocks", b);
+        toast(`${card.dataset.orig} left out on ${dayLbl}s at ${gymNm}`); render(true); break;
+      }
+      const clash = r.name !== card.dataset.orig && dayExercises(date, c0).find(e => e.name === r.name && (e.orig || e.name) !== card.dataset.orig);
+      if (clash) {
+        if (r.scope !== "gym") return toast(`${r.name} is already in this session (${clash.group}). Pick something else.`);
+        if (!(await confirmAsk(`${r.name} is also ${clash.group} today. Leave ${clash.group} out at ${gymNm}, so ${r.name} moves up to ${card.dataset.ex}'s slot?`))) return;
+        const b = clone(c0.block); b.gymSwaps = b.gymSwaps || {}; b.gymSwaps[gymKey(c0.day.dow, clash.orig || clash.name, gymOn(date))] = { out: true, name: clash.orig || clash.name, from: date }; await save("blocks", b);
+      }
+      await applySwap(date, card.dataset.orig, card.dataset.ex, r.name, r.scope, r.cat);
+      toast(r.name === card.dataset.orig ? "Back to the plan" : `Swapped to ${r.name}${r.scope === "block" ? " for the rest of the block" : r.scope === "gym" ? " whenever you're at " + gymNm : " for today"}`); render(true); break;
     }
     case "unswap": {
       const card = el.closest(".ex"), orig = card.dataset.orig, curName = card.dataset.ex, c = ctxFor(date);
+      if (el.dataset.how === "gym") {
+        await endGymSwap(date, orig); const back = (dayExercises(date, ctxFor(date)).find(e => (e.orig || e.name) === orig) || {}).name || orig;
+        if (!card.dataset.giant) await moveSets(date, curName, back); toast(`Back to ${back} at ${gymShort(gymOn(date))}`); render(true); break;
+      }
       if (el.dataset.how === "today") {
         const p = permSwap(c.block, c.day.dow, orig, date), target = p ? p.name : orig;
-        await moveSets(date, curName, target); await updSession(date, s => { if (s.swaps) delete s.swaps[orig]; });
+        if (!card.dataset.giant) await moveSets(date, curName, target); await updSession(date, s => { if (s.swaps) delete s.swaps[orig]; if (s.swapParts) delete s.swapParts[orig]; });
         toast(p ? `Back to ${target}` : "Back to the plan");
       } else { await applySwap(date, orig, curName, orig, "block"); toast("Back to the plan"); }
       render(true); break;
@@ -1716,6 +1953,7 @@ function render(keepScroll) {
     case "history": html = viewHistory(); title = "History"; tab = "more"; break;
     case "catalog": html = viewCatalog(); title = "Exercises"; tab = "more"; break;
     case "methods": html = viewMethods(); title = "Training methods"; tab = "more"; break;
+    case "light": html = viewLight(); title = "Light weeks"; tab = "more"; break;
     case "sync": html = viewSync(); title = "Sync"; tab = "more"; break;
     case "import": html = viewImport(); title = "Import"; tab = "more"; break;
     case "ex": html = viewExercise(decodeURIComponent(a || "")); title = "Exercise"; tab = "more"; break;
