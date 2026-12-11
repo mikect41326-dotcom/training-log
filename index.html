@@ -266,7 +266,7 @@ function tx(store, mode, fn) {
 }
 let _idx = null;
 const SYNC_STORES = ["blocks", "sets", "sessions", "daily", "checkins", "exnotes"];
-const LOCAL_META = ["syncCfg", "syncLast", "syncErr", "tomb", "lastBackup", "exactAsked", "aiKey", "hcOn", "hcAuto", "hcLast", "photoSync"]; // never leave this device
+const LOCAL_META = ["syncCfg", "syncLast", "syncErr", "tomb", "lastBackup", "exactAsked", "aiKey", "hcOn", "hcAuto", "hcLast", "photoSync", "hcBackfill"]; // never leave this device
 async function save(store, obj, opts = {}) {
   if (SYNC_STORES.includes(store) && !opts.keepU) { obj.u = Date.now(); markDirty(); }
   S[store].set(obj[STORES[store]], obj); if (store === "sets") _idx = null; if (store === "daily") _bwW = null; await tx(store, "readwrite", s => s.put(obj));
@@ -381,9 +381,24 @@ function progression(ex, date, c) {
   if (!p) return { cls: "", code: "new", text: "No history yet. Pick a load that leaves the target RIR in the tank." };
   const work = workSets(p.sets), pc = ctxFor(p.date), tgt = pc ? rirNum(pc.week.rir) : null;
   const when = fmtShort(p.date) + (p.gym ? ` at ${p.gym}` : "");
+  const bwLike = work.length && work.every(x => x.bw || !(x.kg > 0)) && bwEligible(ex.name);
+  { const wo = work.filter(x => x.reps >= ex.repMax + 4);
+    if (work.length && wo.length >= Math.ceil(work.length / 2)) { const hi = Math.max(...wo.map(x => x.reps));
+      return { cls: "add", text: bwLike ? `${hi} reps on ${when}, well above the ${ex.repMin} to ${ex.repMax} range. Add weight with a belt or vest (try 5 to 10 kg) so you land in range.` : `${hi} reps on ${when}, well above the ${ex.repMin} to ${ex.repMax} range. Add load so you land in range, about 10 to 20% heavier.` }; } }
   if (work.length < ex.sets) return { cls: "", code: "partial", text: `Only ${work.length} of ${ex.sets} sets logged last time (${when}). Repeat the load.` };
-  const atTop = work.every(s => s.reps >= ex.repMax && (s.rir == null || tgt == null || s.rir <= tgt));
-  if (atTop) return { cls: "add", text: work.some(x => x.bw) ? `All sets hit ${ex.repMax} at target RIR on ${when}. Add weight with a dip belt or vest, starting at 2.5 kg.` : `All sets hit ${ex.repMax} at target RIR on ${when}. Add the smallest increment.` };
+  // ready to add load: reached the top of the range, unless it took a grinding 0 RIR in a week that asked for 2 or more in reserve
+  const ready = x => x.reps >= ex.repMax && !(x.rir === 0 && tgt != null && tgt >= 2);
+  const byN = [...work].sort((a, z) => a.n - z.n), kgs = byN.map(x => effKg(x) || 0);
+  const pyramid = byN.length >= 2 && kgs[kgs.length - 1] > kgs[0] && kgs.every((k, i) => i === 0 || k >= kgs[i - 1]);
+  if (pyramid) {
+    const top = byN[byN.length - 1], easy = byN.slice(0, -1).filter(x => x.rir != null && x.rir >= 4).length, w = wTxt(top);
+    const note = easy && tgt != null && tgt <= 3 ? ` Your lighter sets were 4+ RIR, so they count for little: straight sets, or a top set plus back-offs, gets more from the session.` : "";
+    if (ready(top)) return { cls: "add", text: `Top set ${w}×${top.reps} on ${when} hit the top of the range. Add the smallest increment to the top set.${note}` };
+    if (top.reps < ex.repMin) return { cls: "low", text: `Top set ${w}×${top.reps} on ${when} was below ${ex.repMin}. Repeat it, or drop 5 to 10%.${note}` };
+    return { cls: "", text: `Top set ${w}×${top.reps} on ${when}. Keep that weight and chase reps towards ${ex.repMax}.${note}` };
+  }
+  const atTop = work.every(ready);
+  if (atTop) return { cls: "add", text: bwLike ? `All sets hit ${ex.repMax} at target RIR on ${when}. Add weight with a dip belt or vest, starting at 2.5 kg.` : `All sets hit ${ex.repMax} at target RIR on ${when}. Add the smallest increment.` };
   if (work.some(s => s.reps < ex.repMin)) return { cls: "low", text: `Below ${ex.repMin} reps on ${when}. Hold the load, or drop it if it happens again.` };
   return { cls: "", text: `Same load as ${when}, chase reps towards ${ex.repMax}.` };
 }
@@ -917,7 +932,8 @@ async function hcImport(date, quiet) {
   let n = 0; const dl = S.daily.get(date) || {}, ses = S.sessions.get(date) || {}, patchD = {}, patchAm = {}, patchS = {};
   const empty = v => v == null || v === "";
   try {
-    if (empty(dl.steps)) { const r = await H.queryAggregated({ dataType: "steps", startDate: localIso(date, 0), endDate: localIso(addDays(date, 1), 0), bucket: "day", aggregation: "sum" }); const v = (r.samples || []).reduce((a, x) => a + (x.value || 0), 0); if (v > 0) { patchD.steps = Math.round(v); n++; } }
+    // steps only ever grow during a day, so take the larger figure: this updates a count imported early in the morning
+    { const r = await H.queryAggregated({ dataType: "steps", startDate: localIso(date, 0), endDate: localIso(addDays(date, 1), 0), bucket: "day", aggregation: "sum" }); const v = Math.round((r.samples || []).reduce((a, x) => a + (x.value || 0), 0)); if (v > 0 && (empty(dl.steps) || v > Number(dl.steps))) { patchD.steps = v; n++; } }
   } catch (e) { }
   try {
     if (empty(dl.sleep)) {
@@ -946,9 +962,12 @@ async function hcImport(date, quiet) {
 }
 async function hcAutoImport() {
   if (!NATIVE || !health() || !meta("hcOn", false) || !meta("hcAuto", true)) return;
-  const last = meta("hcLast", 0); if (Date.now() - last < 30 * 60000) return;
+  const last = meta("hcLast", 0); if (Date.now() - last < 15 * 60000) return;
   await setMeta("hcLast", Date.now());
-  const t = todayIso(); let n = 0; for (const d of [addDays(t, -1), t]) n += (await hcImport(d, true)) || 0;
+  const t = todayIso(); let n = 0;
+  // once after this update: go back 14 days to correct step counts that stopped at the morning figure
+  const back = meta("hcBackfill", false) ? 1 : 14; for (let i = back; i >= 0; i--) n += (await hcImport(addDays(t, -i), true)) || 0;
+  if (!meta("hcBackfill", false)) await setMeta("hcBackfill", true);
   if (n) { toast(`Filled ${n} field${n === 1 ? "" : "s"} from Health Connect`); render(true); }
 }
 const PHOTO_CACHE = "trainlog-photos";
@@ -1632,9 +1651,34 @@ function nextLabel(card) {
   return nx && nx.dataset && nx.dataset.ex ? nx.dataset.ex : "next set";
 }
 
+// Query entries that are very likely typos before they are saved
+let _sanBusy = false;
+async function sanityOk(t) {
+  if (_sanBusy) return false; // a query is already on screen for this box
+  if (t.dataset.kept === t.value) return true; // already confirmed
+  _sanBusy = true; try { const ok = await sanityAsk(t); if (ok) t.dataset.kept = t.value; return ok; } finally { _sanBusy = false; }
+}
+async function sanityAsk(t) {
+  const f = t.dataset.f, v = num(t.value), row = t.closest(".row"), card = t.closest(".ex"); if (v == null || !row || !card) return true;
+  if (f === "rir" && v > 6) {
+    if (await confirmAsk(`RIR ${fmtN(v)}? Reps in reserve is normally 0 to 5. Keep ${fmtN(v)}?`)) return true;
+    t.value = ""; return false;
+  }
+  if (f === "kg" && v > 20) {
+    const lb = card.dataset.lb === "1", kgv = lb ? toKg(v) : v, names = card.dataset.parts ? [JSON.parse(card.dataset.parts)[Number(t.dataset.part) || 0]] : [card.dataset.ex];
+    const kind = row.dataset.kind, n = Number(row.dataset.n);
+    const same = setsOn(cur.date, names[0]).filter(x => x.kg > 0 && !(x.kind === kind && x.n === n)), prev = prevSession(names[0], cur.date, false);
+    const ref = Math.max(0, ...same.map(x => x.kg), ...(prev ? prev.sets.filter(x => x.kg > 0).map(x => x.kg) : []));
+    if (ref > 0 && kgv > ref * 2) {
+      if (await confirmAsk(`${fmtN(v)} ${lb ? "lb" : "kg"} is more than double the heaviest recent set (${fmtN(lb ? toLb(ref) : ref)} ${lb ? "lb" : "kg"}). Keep it?`)) return true;
+      const old = S.sets.get(setId(cur.date, names[0], kind, n)); t.value = old && old.kg != null ? (lb ? (old.lbv ?? toLb(old.kg)) : old.kg) : ""; return false;
+    }
+  }
+  return true;
+}
 document.addEventListener("change", async e => {
   const t = e.target;
-  if (t.closest(".row") && t.dataset.f) return saveRow(t.closest(".row"));
+  if (t.closest(".row") && t.dataset.f) { if (!(await sanityOk(t))) return; return saveRow(t.closest(".row")); }
   if (t.dataset.daily) {
     const k = t.dataset.daily, v = k === "notes" ? t.value : num(t.value);
     if (k === "back" && v != null && (v < 0 || v > 10 || !Number.isInteger(v))) { toast("Back score is a whole number from 0 to 10"); t.value = (S.daily.get(cur.date) || {}).back ?? ""; return; }
@@ -2277,6 +2321,11 @@ window.addEventListener("hashchange", () => { if (TARGET === "pwa") render(false
         b.checkinDow = b.checkinDow || 4; await save("blocks", b, { keepU: true });
       }
       await setMeta("mig-thu-checkin", true);
+    }
+    if (!meta("mig-typos-2026-12")) {
+      const fix = [["2026-12-07|Cable Flye|d1", "kg", 125, 12.5], ["2026-12-07|Leverage Iso Row|s4", "rir", 29, 2], ["2026-12-02|DB Lateral Raise|s1", "rir", 10, 5], ["2026-12-09|DB Lateral Raise|s1", "rir", 10, 5]];
+      for (const [id, f, bad, good] of fix) { const x = S.sets.get(id); if (x && x[f] === bad) await save("sets", { ...x, [f]: good }); }
+      await setMeta("mig-typos-2026-12", true);
     }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
     render();
