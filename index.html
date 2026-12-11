@@ -61,6 +61,8 @@ label.f{display:block;margin:0 0 10px} label.f span{display:block;font-size:13px
 .prog.deload{background:#4a3500;color:#ffd27a}
 .prog.light{background:#10324a;color:#9fd4ff}
 .light-review{border:1px solid #2b5f86}
+.recov{border-left:4px solid var(--text-secondary)}.recov.good{border-left-color:#3fb950}.recov.warn{border-left-color:#d29922}.recov.bad{border-left-color:#f85149}
+.wsum h3{margin-bottom:4px}.wsum .tiles{margin:8px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.wsum ul{margin:6px 0 0;padding-left:18px}.wsum li{margin-bottom:4px}
 .chip.light{background:#10324a;color:#9fd4ff;border-color:#10324a}
 .rows{margin-top:8px}
 .row,.rowh{display:grid;grid-template-columns:44px 1fr 1fr 1fr 44px;gap:6px;align-items:center;margin-bottom:6px}
@@ -266,7 +268,7 @@ function tx(store, mode, fn) {
 }
 let _idx = null;
 const SYNC_STORES = ["blocks", "sets", "sessions", "daily", "checkins", "exnotes"];
-const LOCAL_META = ["syncCfg", "syncLast", "syncErr", "tomb", "lastBackup", "exactAsked", "aiKey", "hcOn", "hcAuto", "hcLast", "photoSync", "hcBackfill"]; // never leave this device
+const LOCAL_META = ["syncCfg", "syncLast", "syncErr", "tomb", "lastBackup", "exactAsked", "aiKey", "hcOn", "hcAuto", "hcLast", "photoSync", "hcBackfill", "ckRemind"]; // never leave this device
 async function save(store, obj, opts = {}) {
   if (SYNC_STORES.includes(store) && !opts.keepU) { obj.u = Date.now(); markDirty(); }
   S[store].set(obj[STORES[store]], obj); if (store === "sets") _idx = null; if (store === "daily") _bwW = null; await tx(store, "readwrite", s => s.put(obj));
@@ -362,7 +364,48 @@ function lightFor(date, name) {
 }
 const lightAny = date => [...S.blocks.values()].some(b => (b.light || []).some(l => date >= l.from && date <= l.to));
 function prevNormal(name, date) { let p = prevSession(name, date, true); while (p && lightFor(p.date, name)) p = prevSession(name, p.date, true); return p; }
+// ---- recovery: readiness, Body Battery, sleep and back score for the day
+function recoveryOn(date) {
+  const dl = S.daily.get(date) || {}, r = k => dl[k] == null || dl[k] === "" ? null : Number(dl[k]);
+  const rd = r("readiness"), bb = r("bb"), ss = r("sleepScore"), sl = r("sleep"), bk = r("back");
+  if ([rd, bb, ss, sl, bk].every(v => v == null)) return null;
+  let lvl = 0; const why = [], bump = (l, t) => { lvl = Math.max(lvl, l); why.push(t); };
+  if (rd != null) { if (rd < 50) bump(2, `readiness ${rd}`); else if (rd < 65) bump(1, `readiness ${rd}`); }
+  if (bb != null) { if (bb < 35) bump(2, `Body Battery ${bb}`); else if (bb < 50) bump(1, `Body Battery ${bb}`); }
+  if (sl != null && sl < 6) bump(1, `${fmtN(sl, 1)} h sleep`);
+  if (ss != null && ss < 60) bump(1, `sleep score ${ss}`);
+  if (bk != null) { if (bk >= 5) bump(2, `back ${bk}/10`); else if (bk >= 3) bump(1, `back ${bk}/10`); }
+  return { lvl, why, back: bk ?? 0, rd, bb, ss, sl };
+}
 function progression(ex, date, c) {
+  const p = progressionBase(ex, date, c), rec = recoveryOn(date);
+  if (!rec || (c && c.week.deload)) return p;
+  if (rec.back >= 3 && spineLift(ex.name)) return { cls: "light", text: `Back ${rec.back}/10 today, so go about 20% lighter on this lift than last time and stop 3 or more reps short of failure.` };
+  if (rec.lvl === 2) return { cls: "light", text: `Low recovery today (${rec.why.join(", ")}). Hold last session's load, cap every set at 2 RIR and skip any drop set.` };
+  if (rec.lvl === 1 && p.cls === "add") return { cls: "", text: `${p.text.split(". ")[0]}. Recovery is middling today (${rec.why.join(", ")}), so repeat the load rather than adding, and try the increase next time.` };
+  if (rec.lvl === 1 && p.cls !== "light") return { ...p, text: `${p.text} Recovery is middling today (${rec.why.join(", ")}): cap sets at 2 RIR.` };
+  return p;
+}
+// Update the recovery banner and each exercise's prompt in place, without redrawing (keeps the cursor where it is)
+function refreshAdvice() {
+  const date = cur.date, c = ctxFor(date); if (!c || c.day.type !== "weights") return;
+  const html = recoveryBanner(date, c), old = document.querySelector(".recov");
+  if (old) { if (html) old.outerHTML = html; else old.remove(); }
+  else if (html) { const first = document.querySelector(".orderbar, .ex"); if (first) first.insertAdjacentHTML("beforebegin", html); }
+  const list = dayExercises(date, c);
+  for (const card of document.querySelectorAll(".ex:not(.giant)")) { const ex = list.find(e => e.name === card.dataset.ex), el = card.querySelector(".prog"); if (!ex || !el) continue; const pr = progression(ex, date, c); el.className = "prog " + pr.cls; el.textContent = pr.text; }
+}
+function recoveryBanner(date, c) {
+  if (!c || c.day.type !== "weights" || c.week.deload) return "";
+  const rec = recoveryOn(date);
+  if (!rec) return date === todayIso() ? `<div class="card small recov"><b>Tailor today's prompts:</b> add this morning's readiness, Body Battery and back score in the Daily log below.</div>` : "";
+  const parts = [rec.rd != null ? `readiness ${rec.rd}` : "", rec.bb != null ? `Body Battery ${rec.bb}` : "", rec.sl != null ? `${fmtN(rec.sl, 1)} h sleep` : "", rec.back ? `back ${rec.back}/10` : ""].filter(Boolean).join(", ");
+  const [cls, head, tip] = rec.lvl === 2 ? ["bad", "Low recovery", "Hold last session's loads, cap sets at 2 RIR, skip drop sets. A shorter session is fine."]
+    : rec.lvl === 1 ? ["warn", "Middling recovery", "Repeat last session's loads rather than adding, and cap sets at 2 RIR."]
+    : ["good", "Good recovery", "Train as planned."];
+  return `<div class="card small recov ${cls}"><b>${head} today</b> (${esc(parts)}). ${tip}${rec.back >= 3 ? " Spinal lifts about 20% lighter." : ""}</div>`;
+}
+function progressionBase(ex, date, c) {
   const lw = lightFor(date, ex.name), pBw = (() => { const q = prevSession(ex.name, date, true); return q && workSets(q.sets).some(x => x.bw); })();
   if (pBw && ((lw && !(c && c.week.deload)) || (c && c.week.deload))) return { cls: c && c.week.deload ? "deload" : "light", text: c && c.week.deload ? "Deload: bodyweight only, stop well short of failure." : `Light weeks: bodyweight only, or about half your usual added weight. Stop 3 or more reps short of failure.` };
   if (lw && !(c && c.week.deload)) {
@@ -586,6 +629,7 @@ function viewDay(date) {
   }
   const { block, week, wi, day } = c;
   if (date === todayIso()) h += lightReview();
+  if (date === ckDate(block, ckWiFor(block, date))) h += weekSummaryCard(block, ckWiFor(block, date), "Your week");
   h += `<div class="card"><div class="muted small">${esc(block.name)}</div><h2>${esc(day.pm || "Rest")}</h2>
     <div class="chips"><span class="chip">Week ${wi + 1} of ${block.weeks.length}</span>${day.type === "weights" ? `<span class="chip">Target RIR ${esc(week.rir)}</span>${week.dropSets ? '<span class="chip">Drop sets on</span>' : ""}` : ""}${week.deload ? '<span class="chip warn">Deload</span>' : ""}${dl.gym ? `<span class="chip">${esc(gymShort(dl.gym))}</span>` : ""}${dl.readiness != null ? `<span class="chip ${dl.readiness >= 75 ? "good" : dl.readiness < 50 ? "warn" : ""}">Readiness ${dl.readiness}, ${readinessBand(dl.readiness)}</span>` : ""}</div>
     ${day.type === "weights" && dl.readiness != null && dl.readiness < 50 && !week.deload ? `<div class="note">Readiness is ${readinessBand(dl.readiness).toLowerCase()} today. Same as your Friday rule: train, but cap everything at 2 RIR.</div>` : ""}
@@ -610,6 +654,7 @@ function sessionHtml(date, c) {
   const { day } = c, ses = S.sessions.get(date) || {};
   let h = `<details class="card"><summary>Warm-up and cool-down</summary><div class="grid2" style="margin-top:8px"><div><div class="muted small">Warm-up</div><ul class="plain">${(day.warmup || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul></div><div><div class="muted small">Cool-down</div><ul class="plain">${(day.cooldown || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul></div></div></details>`;
   let lastLetter = "";
+  h += recoveryBanner(date, c);
   { const o = orderKeys(date, c), dl0 = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][day.dow];
     if (o) h += `<div class="card small orderbar"><span style="flex:1">${o.how === "today" ? "Order changed for today." : `Your own order, every ${dl0} this block.`}</span>${o.how === "today" ? `<button data-act="order-keep">Keep it every ${dl0}</button>` : ""}<button data-act="order-reset">Back to plan order</button></div>`; }
   dayExercises(date, c).forEach((ex, i) => { const L = (ex.group || "")[0]; if (i && L !== lastLetter) h += `<div class="groupgap"></div>`; lastLetter = L; h += exCard(date, c, ex, i); });
@@ -1010,6 +1055,59 @@ async function savePhotos(quiet) {
   if (ROUTE === "more" || location.hash === "#/more") refreshPhotoStatus();
 }
 async function refreshPhotoStatus() { const el = $("#photo-status"); if (!el) return; const st = await photoStatus(); el.textContent = st.total ? `${st.have} of ${st.total} photos for this block are saved on this device.` : "No catalogue exercises in this block."; }
+// ---- weekly summary for the 7 days ending on check-in day
+function ckWiFor(b, date) { const d0 = ckDate(b, 0); return Math.max(0, Math.ceil((parse(date) - parse(d0)) / 864e5 / 7)); }
+function weekSummary(b, wi) {
+  const ds = ckDates(b, wi), pds = ckDates(b, wi - 1), today = todayIso(), past = ds.filter(d => d <= today);
+  if (!past.length) return null;
+  let want = 0, got = 0, rirN = 0, workN = 0;
+  const trained = new Set();
+  for (const d of past) { const c = ctxFor(d); if (!c || c.day.type !== "weights") continue;
+    for (const ex of dayExercises(d, c)) { want += ex.sets; got += Math.min(ex.sets, exLogged(d, ex)); for (const nm of exNames(ex)) { const w = workSets(setsOn(d, nm)); if (w.length) trained.add(nm); workN += w.length; rirN += w.filter(x => x.rir != null).length; } } }
+  const up = [], same = [], down = [];
+  for (const nm of trained) { const t = bestInWeek(nm, ds), q = bestInWeek(nm, pds); if (!t || !q || !(t.e > 0) || !(q.e > 0)) continue; const r = t.e / q.e - 1; (r > 0.01 ? up : r < -0.02 ? down : same).push(nm); }
+  const avg = (dd, k) => { const v = dd.map(d => (S.daily.get(d) || {})[k]).filter(x => x != null && x !== "").map(Number); return v.length ? v.reduce((a, z) => a + z, 0) / v.length : null; };
+  const st = weekStats(b, wi, past), ck = S.checkins.get(`${b.id}|${wi}`), ckDone = !!(ck && ck.m && Object.keys(ck.m).length);
+  const rd = avg(past, "readiness"), rdP = avg(pds, "readiness"), sl = avg(past, "sleep"), bk = avg(past, "back"), bkP = avg(pds, "back");
+  const stepsAvg = avg(past, "steps"), stepsT = b.nutrition?.stepsTarget || 10000;
+  const dec = decision(b, wi), pct = want ? Math.round(got / want * 100) : null, rirPct = workN ? Math.round(rirN / workN * 100) : null;
+  const acts = [];
+  if (pct != null && pct < 85) acts.push(`You completed ${pct}% of planned sets. Aim to finish every planned set before adding extras.`);
+  if (down.length + same.length >= 2) acts.push(`${[...down, ...same].slice(0, 3).join(", ")} didn't improve on last week. Repeat the top set next time, or swap the exercise if it stalls again.`);
+  if (rd != null && rd < 65) acts.push(`Readiness averaged ${Math.round(rd)}. Keep next week at 2 RIR rather than pushing to failure.`);
+  if (bk != null && bk >= 3) acts.push(`Back averaged ${fmtN(bk, 1)}/10. Keep spinal lifts light and consider a light-weeks period.`);
+  if (rirPct != null && rirPct < 70) acts.push(`RIR is recorded on only ${rirPct}% of sets. Record it on every set so the prompts can judge effort.`);
+  if (stepsAvg != null && stepsAvg < stepsT * 0.8) acts.push(`Steps averaged ${Math.round(stepsAvg).toLocaleString("en-GB")} against ${stepsT.toLocaleString("en-GB")}. Add a walk on rest days.`);
+  if (!ckDone && ds[6] <= today) acts.push(`Check-in not done: weigh in, measure and add your ratings.`);
+  if (dec && (dec.cls === "bad" || dec.cls === "warn")) acts.push(dec.text);
+  return { ds, past, pct, got, want, up, same, down, rd, rdP, sl, bk, bkP, st, ckDone, dec, rirPct, stepsAvg, acts };
+}
+function weekSummaryCard(b, wi, title) {
+  const w = weekSummary(b, wi); if (!w) return "";
+  const arrow = (a, z, lowGood) => a == null || z == null ? "" : Math.abs(a - z) < 0.5 ? " (steady)" : (a > z) !== !!lowGood ? " (up)" : " (down)";
+  const tile = (v, k) => `<div class="tile"><div class="v">${v}</div><div class="k">${k}</div></div>`;
+  const remind = NATIVE && plugin("LocalNotifications") ? `<div class="btnrow"><button data-act="ck-remind">${meta("ckRemind", false) ? "Check-in reminder: on" : "Remind me every check-in day"}</button></div>` : "";
+  return `<div class="card wsum"><h3>${esc(title || "This week")}</h3><div class="muted small">${fmtShort(w.ds[0])} to ${fmtShort(w.ds[6])}${w.past.length < 7 ? `, ${w.past.length} of 7 days so far` : ""}</div>
+  <div class="tiles">${tile(w.pct != null ? w.pct + "%" : "n/a", "sets done")}${tile(`${w.st.weights}/${w.st.weightsWant}`, "sessions")}${tile(`${w.up.length}↑ ${w.down.length}↓`, "lifts vs last week")}${tile(w.rd != null ? Math.round(w.rd) : "n/a", "readiness")}</div>
+  <div class="small">${w.up.length ? `<b>Improved:</b> ${esc(w.up.slice(0, 5).join(", "))}${w.up.length > 5 ? ` and ${w.up.length - 5} more` : ""}. ` : ""}${w.down.length ? `<b>Down:</b> ${esc(w.down.join(", "))}. ` : ""}
+  ${w.sl != null ? `Sleep ${fmtN(w.sl, 1)} h. ` : ""}${w.bk != null ? `Back ${fmtN(w.bk, 1)}/10${arrow(w.bk, w.bkP, true)}. ` : ""}${w.stepsAvg != null ? `Steps ${Math.round(w.stepsAvg).toLocaleString("en-GB")} a day. ` : ""}${w.rirPct != null ? `RIR recorded on ${w.rirPct}% of sets.` : ""}</div>
+  ${w.dec ? `<div class="prog ${w.dec.cls === "good" ? "add" : w.dec.cls === "bad" ? "low" : ""}" style="margin-top:8px">${esc(w.dec.text)}</div>` : ""}
+  ${w.acts.length ? `<div class="small" style="margin-top:8px"><b>To act on</b><ul>${w.acts.slice(0, 3).map(a => `<li>${esc(a)}</li>`).join("")}</ul></div>` : `<div class="small" style="margin-top:8px"><b>Nothing to change.</b> Keep going as planned.</div>`}
+  ${remind}</div>`;
+}
+const CK_NOTE_ID = 4300;
+async function scheduleCheckinReminder() {
+  const ln = plugin("LocalNotifications"); if (!ln) return false;
+  try {
+    await ln.cancel({ notifications: [{ id: CK_NOTE_ID }] }).catch(() => { });
+    if (!meta("ckRemind", false)) return true;
+    const perm = await ln.checkPermissions(); if (perm.display !== "granted") { const r = await ln.requestPermissions(); if (r.display !== "granted") { await setMeta("ckRemind", false); toast("Notifications are off for this app, so the reminder can't be set"); return false; } }
+    try { await ln.createChannel({ id: "checkin", name: "Check-in reminder", description: "Weekly check-in day", importance: 3 }); } catch (e) { }
+    const b = (ctxFor(todayIso()) || {}).block || viewBlock(), dow = b ? ckDow(b) : 4;
+    await ln.schedule({ notifications: [{ id: CK_NOTE_ID, title: "Check-in day", body: "Weigh in before food, measure, and see your weekly summary.", channelId: "checkin", schedule: { on: { weekday: (dow % 7) + 1, hour: 8, minute: 0 }, allowWhileIdle: true } }] });
+    return true;
+  } catch (e) { console.warn("check-in reminder", e); return false; }
+}
 function chartHover(e) {
   const w = e.target.closest(".chartwrap"); if (!w) return;
   const c = charts.get(w.dataset.chart); if (!c) return;
@@ -1030,6 +1128,8 @@ function viewInsights() {
   const curWi = c && c.block.id === b.id ? c.wi : (today < b.startDate ? 0 : b.weeks.length - 1);
   const wi = cur.insWeek != null && cur.insWeek < b.weeks.length ? cur.insWeek : curWi;
   let h = blockPicker(b);
+  if (today >= b.startDate && today <= addDays(blockEnd(b), 7)) { const wNow = ckWiFor(b, today), daysIn = ckDates(b, wNow).filter(d => d <= today).length;
+    h += daysIn < 3 && wNow > 0 ? weekSummaryCard(b, wNow - 1, `Last week, to ${fmtShort(ckDate(b, wNow - 1))}`) : weekSummaryCard(b, wNow, "This week so far"); }
   // headline tiles
   let done = 0, due = 0, tonnage = 0;
   for (let d = b.startDate; d <= blockEnd(b) && d <= today; d = addDays(d, 1)) { const cc = ctxFor(d); if (cc && cc.block.id === b.id && cc.day.type === "weights") { due++; if (sessionStatus(d, cc) === "done") done++; } }
@@ -1056,7 +1156,7 @@ function viewInsights() {
     const nd = nextDateFor(b, ex.name), ctx = nd ? ctxFor(nd) : null, p = progression(ex, nd || addDays(today, 1), ctx);
     const m = exIndex().get(ex.name), ds = m ? [...m.keys()].filter(d => d >= b.startDate && d <= blockEnd(b)).sort() : [];
     let ch = "n/a"; if (ds.length > 1) { const a = bestE1(m.get(ds[0])), z = bestE1(m.get(ds[ds.length - 1])); if (a > 0 && z > 0) ch = (z >= a ? "+" : "") + fmtN((z - a) / a * 100, 1) + "%"; }
-    const lab = { add: '<span class="chip good">Add load</span>', low: '<span class="chip bad">Below range</span>', deload: '<span class="chip warn">Deload</span>', light: '<span class="chip light">Light weeks</span>' }[p.cls] || { partial: '<span class="chip warn">Incomplete</span>', new: '<span class="chip">No data</span>' }[p.code] || '<span class="chip">Chase reps</span>';
+    const lab = { add: '<span class="chip good">Add load</span>', low: '<span class="chip bad">Below range</span>', deload: '<span class="chip warn">Deload</span>', light: '<span class="chip light">Ease off</span>' }[p.cls] || { partial: '<span class="chip warn">Incomplete</span>', new: '<span class="chip">No data</span>' }[p.code] || '<span class="chip">Chase reps</span>';
     return `<tr><td><a href="#" data-act="ins-ex" data-ex="${esc(ex.name)}">${esc(ex.name)}</a></td><td>${lab}</td><td class="n">${ch}</td></tr>`; }).join("")}</table></div>`;
   // e1RM chart
   const exName = cur.insEx || (b.keyLifts || [])[0] || (exs[0] && exs[0].name);
@@ -1684,7 +1784,9 @@ document.addEventListener("change", async e => {
     if (k === "back" && v != null && (v < 0 || v > 10 || !Number.isInteger(v))) { toast("Back score is a whole number from 0 to 10"); t.value = (S.daily.get(cur.date) || {}).back ?? ""; return; }
     if (SCORES.includes(k) && v != null && (v < 0 || v > 100 || !Number.isInteger(v))) { toast("Scores are whole numbers from 0 to 100"); t.value = (S.daily.get(cur.date) || {})[k] ?? ""; return; }
     if (k === "weight" && meta("bwLb", false)) { await updDaily(cur.date, d => { d.weight = v == null ? null : toKg(v); if (v == null) delete d.weightLb; else d.weightLb = v; }); if (v != null) toast(`${fmtN(v)} lb = ${fmtN(toKg(v), 2)} kg`); return; }
-    return updDaily(cur.date, d => { d[k] = v; if (k === "weight") delete d.weightLb; });
+    await updDaily(cur.date, d => { d[k] = v; if (k === "weight") delete d.weightLb; });
+    if (["readiness", "bb", "sleepScore", "sleep", "back"].includes(k)) refreshAdvice();
+    return;
   }
   if (t.dataset.ses) { const k = t.dataset.ses; await updSession(cur.date, s => s[k] = k === "comments" ? t.value : num(t.value)); refreshTotals(cur.date); return; }
   if (t.dataset.am) { const k = t.dataset.am, v = num(t.value); await updDaily(cur.date, d => { d.am = { ...(d.am || {}), [k]: v }; if (v != null) d.amDone = true; }); refreshTotals(cur.date); const tb = $('[data-act="am"]'); if (tb && v != null && !tb.classList.contains("on")) { tb.classList.add("on"); tb.querySelector(".box").textContent = "✓"; } return; }
@@ -1771,6 +1873,11 @@ document.addEventListener("click", async e => {
       await save("exnotes", { id: ex + "|bw", ex, bw: on });
       for (const x of setsOn(date, ex)) { const r = { ...x }; if (on) { r.bw = true; if (r.kg == null) r.kg = 0; } else delete r.bw; await save("sets", r); }
       toast(on ? `${ex}: bodyweight on. Leave the weight blank for bodyweight only, or enter what you add.` : `${ex}: bodyweight off`); render(true); break;
+    }
+    case "ck-remind": {
+      const on = !meta("ckRemind", false); await setMeta("ckRemind", on); const ok = await scheduleCheckinReminder();
+      if (on && ok) toast("Reminder set for 8:00 every check-in day"); else if (!on) toast("Check-in reminder off");
+      render(true); break;
     }
     case "photos-save": toast("Saving photos…"); await savePhotos(false); break;
     case "hc-connect": await hcConnect(); render(true); break;
@@ -2331,6 +2438,7 @@ window.addEventListener("hashchange", () => { if (TARGET === "pwa") render(false
     render();
     loadCat().then(() => { if (hasCacheApi() && navigator.onLine && meta("photoSync", "") !== todayIso()) setTimeout(() => savePhotos(true), 4000); }).catch(() => { });
     setTimeout(hcAutoImport, 2000);
+    if (meta("ckRemind", false)) setTimeout(scheduleCheckinReminder, 2500);
     updateSyncBadge();
     if (syncCfg()) setTimeout(() => syncNow({ quiet: true }), 800);
     const appPl = plugin("App"); if (appPl) { appPl.addListener("resume", onResume).catch?.(() => { }); appPl.addListener("pause", onPause).catch?.(() => { }); }
