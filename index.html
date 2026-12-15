@@ -874,6 +874,7 @@ function viewFood(date) {
   h += `<div class="card" style="margin-top:12px">${tickBtn(dl.protein, "protein", "", `Hit ${n.protein} g protein today`)}</div>`;
   if (c) { const ws = weekStats(b, c.wi); h += `<div class="card"><h3>This week</h3><div class="tiles" style="margin:0">${tileS(ws.meals + "/" + ws.mealsWant, "meals on plan")}${tileS(ws.protein + "/7", "protein days")}${tileS(ws.steps + "/7", "10k step days")}</div></div>`; }
   h += `<details class="card"><summary>Running it</summary><ul class="plain">${(n.notes || []).map(x => `<li style="margin-bottom:6px">${esc(x)}</li>`).join("")}</ul></details>`;
+  h += `<div class="btnrow"><button data-act="diet-import">Import a new diet plan</button><a class="btn" href="#/formats">File formats</a></div>`;
   return h;
 }
 const tileS = (v, k) => `<div class="tile"><div class="v">${v}</div><div class="k">${k}</div></div>`;
@@ -1249,7 +1250,8 @@ function viewHistory() {
 }
 function viewBlocks() {
   const all = blocksSorted().reverse(), today = todayIso();
-  let h = `<div class="btnrow" style="margin:0 0 12px"><button class="primary" data-act="blk-new">New block</button><button data-act="blk-import">Import block JSON</button></div>`;
+  let h = `<div class="btnrow" style="margin:0 0 12px"><button class="primary" data-act="blk-new">New block</button><button data-act="diet-import">Import diet plan</button><button data-act="blk-import">Import block JSON</button></div>
+  <div class="muted small" style="margin:-4px 0 12px"><a href="#/formats">Formats and templates</a> for training block and diet plan files.</div>`;
   if (!all.length) h += `<div class="card"><p class="muted">No blocks.</p><button data-act="blk-seed">Restore the Nov to Dec 2026 block</button></div>`;
   for (const b of all) {
     const st = today < b.startDate ? "Upcoming" : today > blockEnd(b) ? "Finished" : "Current";
@@ -1295,6 +1297,203 @@ function viewEdit(id) {
   h += `<p class="muted small">History links by exercise name, so keep names identical across blocks if you want progression to carry over.</p>
   <div class="btnrow" style="position:sticky;bottom:calc(70px + env(safe-area-inset-bottom));background:var(--bg);padding:8px 0"><button class="primary" data-act="ed-save" style="flex:1">Save block</button><button data-act="ed-cancel">Cancel</button></div>`;
   return h;
+}
+/* ---------- new block form, block CSV and diet plan import ---------- */
+// Training block CSV: one row per exercise. Days with no rows become rest days.
+const BLOCK_COLS = { day: "Mon to Sun (or 1 to 7)", session: "session name, e.g. Chest & Back", am: "optional morning activity, e.g. 6:30 Functional Training", group: "superset label: A1, A2, B1… or A for a straight set", exercise: "exercise name (required)", sets: "number of working sets (required)", rep_min: "bottom of the rep range (required)", rep_max: "top of the rep range (required)", rest: "rest in seconds after the set (0 inside a superset)", muscle: "main muscle, e.g. Chest", also_counts: "optional second muscle, e.g. Glutes", cue: "optional coaching cue", drop_set: "yes or no: drop set on the final set in drop set weeks", rep_note: "optional, e.g. each leg", swap_gym: "optional gym for a gym-specific swap, e.g. NLG or Nuffield", swap_to: "what to do instead at that gym, e.g. Hack Squat, or out to leave it out there. For a second gym, add a row with the same day and exercise and only these two columns filled" };
+function gymResolve(t) {
+  t = String(t || "").trim(); if (!t) return { gym: "" }; const lo = t.toLowerCase();
+  const hit = gymList().find(g => g.toLowerCase() === lo || gymShort(g).toLowerCase() === lo) || gymList().find(g => g.toLowerCase().includes(lo));
+  return hit ? { gym: hit } : { gym: t, unknown: true };
+}
+const isOut = v => /^(out|leave out|skip|none|-)$/i.test(String(v || "").trim());
+// Diet plan CSV: one row per food item. Meals are grouped by meal name and time, in file order.
+const DIET_COLS = { meal_time: "time, e.g. 07:30", meal: "meal name, e.g. Breakfast (required)", item: "food and amount, e.g. 150 g chicken breast, cooked", kcal: "calories for this item", protein: "protein in grams", carbs: "carbohydrate in grams", fat: "fat in grams", meal_note: "optional note for the meal (first one per meal is used)" };
+const csvCell = v => { v = v == null ? "" : String(v); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+const csvLine = a => a.map(csvCell).join(",");
+function csvObjects(text) {
+  const rows = parseCSV(text).filter(r => r.some(x => String(x).trim() !== "") && !String(r[0]).trim().startsWith("#"));
+  if (rows.length < 2) return { head: [], list: [] };
+  const head = rows[0].map(h => String(h).trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""));
+  return { head, list: rows.slice(1).map((r, i) => { const o = { _row: i + 2 }; head.forEach((h, j) => o[h] = String(r[j] ?? "").trim()); return o; }) };
+}
+function dayNum(v) {
+  v = String(v || "").trim().toLowerCase(); if (/^[1-7]$/.test(v)) return Number(v);
+  const i = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].findIndex(d => v.startsWith(d)); return i < 0 ? null : i + 1;
+}
+const yes = v => /^(y|yes|true|1|x)$/i.test(String(v || "").trim());
+function blockDaysFromCSV(text) {
+  const { head, list } = csvObjects(text), errs = [];
+  for (const need of ["day", "exercise", "sets", "rep_min", "rep_max"]) if (!head.includes(need)) errs.push(`Missing the "${need}" column`);
+  if (errs.length) return { errs };
+  const days = {}, swapRows = [], warns = [], gymSwaps = {};
+  for (const r of list) {
+    const d = dayNum(r.day); if (!d) { errs.push(`Row ${r._row}: day "${r.day}" isn't Mon to Sun or 1 to 7`); continue; }
+    if (!r.exercise) { errs.push(`Row ${r._row}: exercise name is empty`); continue; }
+    if ((r.swap_gym || r.swap_to) && (!r.swap_gym || !r.swap_to)) { errs.push(`Row ${r._row} (${r.exercise}): swap_gym and swap_to go together, so the swap was skipped`); r.swap_gym = r.swap_to = ""; }
+    if (r.swap_gym) swapRows.push({ d, r });
+    if (!r.sets && !r.rep_min && !r.rep_max && r.swap_gym) continue; // a swap-only row for another gym
+    const sets = num(r.sets), lo = num(r.rep_min), hi = num(r.rep_max);
+    if (!(sets > 0) || !(lo > 0) || !(hi >= lo)) { errs.push(`Row ${r._row} (${r.exercise}): check sets and the rep range`); continue; }
+    const day = days[d] = days[d] || { dow: d, pm: "", am: "", type: "weights", exercises: [] };
+    if (r.session && !day.pm) day.pm = r.session; if (r.am && !day.am) day.am = r.am;
+    const ex = { group: r.group || "", name: r.exercise, sets, repMin: lo, repMax: hi, rest: num(r.rest) ?? 60, muscle: r.muscle || "", cue: r.cue || "", drop: yes(r.drop_set) };
+    if (r.also_counts) ex.muscle2 = r.also_counts; if (r.rep_note) ex.repNote = r.rep_note;
+    const ce = catFor({ name: ex.name }); if (ce) ex.cat = ce.i;
+    day.exercises.push(ex);
+  }
+  for (const { d, r } of swapRows) {
+    const day = days[d], ex = day && day.exercises.find(e => e.name.toLowerCase() === r.exercise.toLowerCase());
+    if (!ex) { errs.push(`Row ${r._row}: no ${r.exercise} on ${DOW[d % 7]} for the ${r.swap_gym} swap to replace`); continue; }
+    const g = gymResolve(r.swap_gym); if (g.unknown) warns.push(`Row ${r._row}: "${r.swap_gym}" isn't one of your gyms yet. The swap is kept and works once you pick that gym.`);
+    const key = gymKey(d, ex.name, g.gym);
+    if (gymSwaps[key]) warns.push(`Row ${r._row}: a second swap for ${ex.name} at ${gymShort(g.gym)} on ${DOW[d % 7]}. The later row wins.`);
+    if (isOut(r.swap_to)) gymSwaps[key] = { out: true, name: ex.name };
+    else { const ce = catFor({ name: r.swap_to }); gymSwaps[key] = { name: r.swap_to, ...(ce ? { cat: ce.i } : {}) }; }
+  }
+  for (const d of Object.values(days)) if (!d.pm) d.pm = "Session";
+  return { errs, warns, gymSwaps, days: Object.values(days) };
+}
+function activeGymSwaps(b, from) { // gym swaps still running on or after a date, keyed as in b.gymSwaps
+  const o = {}; for (const [k, p] of Object.entries(b.gymSwaps || {})) if (!p.to || p.to >= from) o[k] = p; return o;
+}
+function blockCSV(b) {
+  const head = Object.keys(BLOCK_COLS), out = [csvLine(head)], gs = activeGymSwaps(b, todayIso()), skipped = [];
+  const swapsFor = (dow, name) => Object.entries(gs).filter(([k]) => k.startsWith(`${dow}|${name}|`)).map(([k, p]) => ({ g: k.split("|")[2], p }))
+    .filter(x => { if (x.p.parts) { skipped.push(`${DOW[dow % 7]} ${name} at ${x.g}`); return false; } return true; });
+  for (const d of [...b.days].sort((a, z) => a.dow - z.dow)) for (const e of d.exercises || []) {
+    const sw = swapsFor(d.dow, e.name), first = sw[0];
+    out.push(csvLine([DOW[d.dow % 7], d.pm, d.am, e.group, e.name, e.sets, e.repMin, e.repMax, e.rest, e.muscle, e.muscle2 || "", e.cue, e.drop ? "yes" : "no", e.repNote || "", first ? first.g : "", first ? (first.p.out ? "out" : first.p.name) : ""]));
+    for (const x of sw.slice(1)) out.push(csvLine([DOW[d.dow % 7], "", "", "", e.name, "", "", "", "", "", "", "", "", "", x.g, x.p.out ? "out" : x.p.name]));
+  }
+  if (skipped.length) out.push(csvLine([`# Giant set swaps can't go in a CSV, so these were left out: ${skipped.join("; ")}`]));
+  return out.join("\n") + "\n";
+}
+function dietFromCSV(text) {
+  const { head, list } = csvObjects(text), errs = [];
+  for (const need of ["meal", "item"]) if (!head.includes(need)) errs.push(`Missing the "${need}" column`);
+  if (errs.length) return { errs };
+  const meals = [], key = r => `${r.meal}|${r.meal_time || ""}`, byKey = new Map();
+  for (const r of list) {
+    if (!r.meal) { errs.push(`Row ${r._row}: meal name is empty`); continue; }
+    let m = byKey.get(key(r)); if (!m) { m = { time: r.meal_time || "", name: r.meal, note: "", items: [], kcal: 0, p: 0, c: 0, f: 0 }; byKey.set(key(r), m); meals.push(m); }
+    if (r.meal_note && !m.note) m.note = r.meal_note;
+    if (r.item) m.items.push(r.item);
+    for (const [col, k] of [["kcal", "kcal"], ["protein", "p"], ["carbs", "c"], ["fat", "f"]]) { const v = num(r[col]); if (r[col] && v == null) errs.push(`Row ${r._row}: ${col} "${r[col]}" isn't a number`); else if (v != null) m[k] = Math.round((m[k] + v) * 10) / 10; }
+  }
+  if (!meals.length) errs.push("No meals found");
+  return { errs, diet: { meals, notes: [] } };
+}
+function dietFromJSON(text) {
+  let o; try { o = JSON.parse(text); } catch { return { errs: ["That file isn't valid JSON"] }; }
+  if (o && o.nutrition) o = o.nutrition; // a whole exported block: take its meal plan
+  if (!o || !Array.isArray(o.meals)) return { errs: ['The file needs a "meals" list'] };
+  const errs = [], meals = o.meals.map((m, i) => {
+    if (!m || !m.name) errs.push(`Meal ${i + 1} has no name`);
+    return { time: String(m.time || ""), name: String(m.name || `Meal ${i + 1}`), note: String(m.note || ""), items: (m.items || []).map(String), kcal: Number(m.kcal) || 0, p: Number(m.p ?? m.protein) || 0, c: Number(m.c ?? m.carbs) || 0, f: Number(m.f ?? m.fat) || 0 };
+  });
+  const keep = ["kcal", "protein", "carbs", "fat", "fibre", "stepsTarget", "weeklyTargetMin", "weeklyTargetMax", "reviewDays"];
+  const diet = { meals, notes: Array.isArray(o.notes) ? o.notes.map(String) : [] }; for (const k of keep) if (o[k] != null && o[k] !== "") diet[k] = Number(o[k]);
+  return { errs, diet };
+}
+function dietTotals(d) { const t = { kcal: 0, protein: 0, carbs: 0, fat: 0 }; for (const m of d.meals) { t.kcal += m.kcal; t.protein += m.p; t.carbs += m.c; t.fat += m.f; } for (const k in t) t[k] = Math.round(t[k]); return t; }
+function dietCSV(n) {
+  const out = [csvLine(Object.keys(DIET_COLS))];
+  for (const m of n.meals || []) { const items = m.items && m.items.length ? m.items : [""];
+    items.forEach((it, i) => out.push(csvLine([m.time, m.name, it, i === 0 ? m.kcal : "", i === 0 ? m.p : "", i === 0 ? m.c : "", i === 0 ? m.f : "", i === 0 ? m.note : ""]))); }
+  return out.join("\n") + "\n";
+}
+function dietJSON(n) { const { meals = [], notes = [], ...rest } = n || {}; return JSON.stringify({ ...rest, meals, notes }, null, 2); }
+async function readDietFile() {
+  const f = await pickFileAny(".csv,.json,.txt,text/csv,application/json"); if (!f) return null;
+  const r = /\.json$/i.test(f.name) || f.text.trim().startsWith("{") ? dietFromJSON(f.text) : dietFromCSV(f.text);
+  if (r.errs && r.errs.length && !r.diet) { await ask("Can't import that diet plan", r.errs.slice(0, 6).map(t => ({ type: "info", text: t }))); return null; }
+  if (r.errs && r.errs.length) { const go2 = await ask("Some rows were skipped", [...r.errs.slice(0, 5).map(t => ({ type: "info", text: t })), { type: "info", text: "Import the rest anyway?" }], "Import the rest"); if (!go2) return null; }
+  const t = dietTotals(r.diet); for (const k of ["kcal", "protein", "carbs", "fat"]) if (r.diet[k] == null) r.diet[k] = t[k];
+  r.diet.file = f.name; return r.diet;
+}
+// RIR pattern for a block: count down to failure, with an optional deload week at the end
+function weeksFor(n, pattern, deload, drops, custom) {
+  const work = deload ? n - 1 : n, seq = ["3", "2", "2", "1", "0 to 1"], out = [];
+  const cust = String(custom || "").split(",").map(x => x.trim()).filter(Boolean);
+  for (let i = 0; i < work; i++) {
+    const rir = pattern === "steady" ? "2" : pattern === "custom" ? (cust[i] ?? cust[cust.length - 1] ?? "2") : seq[work <= 1 ? 0 : Math.round(i * (seq.length - 1) / (work - 1))];
+    out.push({ rir, dropSets: !!drops && i > 0, deload: false, note: rir === "0 to 1" ? "Isolations can go to failure" : "" });
+  }
+  if (deload && n > 0) out.push({ rir: "4+", dropSets: false, deload: true, note: "Deload: loads down 30 to 40%. Hold intake, do not cut." });
+  return out;
+}
+function viewNewBlock() {
+  const f = cur.nb = cur.nb || { name: "", start: mondayOf(addDays(todayIso(), 7)), weeks: 6, pattern: "ramp", deload: true, drops: true, custom: "", ck: (viewBlock() ? ckDow(viewBlock()) : 4), exFrom: (viewBlock() || {}).id || "tpl", trainDays: [1, 2, 3, 5, 6], csv: null, dietFrom: viewBlock() ? "copy" : "none", diet: null };
+  const blocks = blocksSorted().reverse(), wk = weeksFor(Number(f.weeks) || 1, f.pattern, f.deload, f.drops, f.custom);
+  const opt = (v, l, sel) => `<option value="${esc(v)}" ${sel === v ? "selected" : ""}>${esc(l)}</option>`;
+  const end = isValidDate(f.start) ? addDays(mondayOf(f.start), (Number(f.weeks) || 1) * 7 - 1) : null;
+  const clash = end && blocks.find(b => b.startDate <= end && mondayOf(f.start) <= blockEnd(b));
+  return `<div class="card"><h3>1. The block</h3>
+    <label class="f"><span>Name</span><input id="nb-name" value="${esc(f.name)}" placeholder="e.g. Jan to Feb 2027: strength focus"></label>
+    <div class="grid2"><label class="f"><span>Start (moves to that week's Monday)</span><input type="date" id="nb-start" value="${esc(f.start)}"></label><label class="f"><span>Weeks</span><input id="nb-weeks" inputmode="numeric" value="${esc(f.weeks)}"></label></div>
+    ${end ? `<div class="muted small">Runs ${fmtDate(mondayOf(f.start))} to ${fmtDate(end)}.${clash ? ` <b>Overlaps "${esc(clash.name)}"</b>: the later block takes over from its start date.` : ""}</div>` : ""}
+    <label class="f" style="margin-top:10px"><span>Weekly check-in day</span><select id="nb-ck">${[1, 2, 3, 4, 5, 6, 7].map(d => opt(String(d), ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][d - 1], String(f.ck))).join("")}</select></label></div>
+  <div class="card"><h3>2. Effort across the weeks</h3>
+    <label class="f"><span>Pattern</span><select id="nb-pattern">${opt("ramp", "Build towards failure (3, 2, 1, 0 to 1 RIR)", f.pattern)}${opt("steady", "Steady at 2 RIR", f.pattern)}${opt("custom", "Custom", f.pattern)}</select></label>
+    ${f.pattern === "custom" ? `<label class="f"><span>RIR for each week, separated by commas</span><input id="nb-custom" value="${esc(f.custom)}" placeholder="3, 2, 2, 1, 1"></label>` : ""}
+    <label class="chk"><input type="checkbox" id="nb-deload" ${f.deload ? "checked" : ""}>Final week is a deload</label>
+    <label class="chk"><input type="checkbox" id="nb-drops" ${f.drops ? "checked" : ""}>Drop sets from week 2 (on exercises marked for them)</label>
+    <div class="small muted" style="margin-top:6px">${wk.map((w, i) => `W${i + 1}: ${w.deload ? "deload" : w.rir + " RIR"}`).join(" · ")}</div></div>
+  <div class="card"><h3>3. Exercises</h3>
+    <label class="f"><span>Start from</span><select id="nb-ex">${blocks.map(b => opt(b.id, "Copy " + b.name, f.exFrom)).join("")}${opt("tpl", "Template: 5 day hypertrophy", f.exFrom)}${opt("csv", "Import a training block CSV", f.exFrom)}${opt("blank", "Blank: I'll add exercises myself", f.exFrom)}</select></label>
+    ${f.exFrom === "csv" ? `<div class="btnrow"><button data-act="nb-csv">${f.csv ? "Choose a different file" : "Choose CSV file"}</button></div>${f.csv ? `<div class="small" style="margin-top:6px">${esc(f.csv.file)}: ${f.csv.days.map(d => `${DOW[d.dow % 7]} ${d.exercises.length}`).join(", ")} exercises${Object.keys(f.csv.gymSwaps || {}).length ? `, ${Object.keys(f.csv.gymSwaps).length} gym swap${Object.keys(f.csv.gymSwaps).length > 1 ? "s" : ""}` : ""}.${f.csv.errs.length ? ` <b>${f.csv.errs.length} row${f.csv.errs.length > 1 ? "s" : ""} skipped.</b>` : ""}</div>` : `<div class="muted small" style="margin-top:6px">One row per exercise. See Formats and templates on the Blocks page.</div>`}` : ""}
+    ${f.exFrom === "blank" ? `<div class="muted small" style="margin:4px 0">Training days</div><div class="chips">${[1, 2, 3, 4, 5, 6, 7].map(d => `<label class="chip ${f.trainDays.includes(d) ? "on" : ""}"><input type="checkbox" data-nbday="${d}" ${f.trainDays.includes(d) ? "checked" : ""} style="display:none">${DOW[d % 7]}</label>`).join("")}</div>` : ""}
+    <div class="muted small" style="margin-top:6px">Progression carries over for any exercise whose name matches your history.</div></div>
+  <div class="card"><h3>4. Diet plan</h3>
+    <label class="f"><span>Meal plan</span><select id="nb-diet">${viewBlock() ? opt("copy", "Copy from " + viewBlock().name, f.dietFrom) : ""}${opt("file", "Import a diet plan (CSV or JSON)", f.dietFrom)}${opt("none", "None for now", f.dietFrom)}</select></label>
+    ${f.dietFrom === "file" ? `<div class="btnrow"><button data-act="nb-diet">${f.diet ? "Choose a different file" : "Choose diet plan file"}</button></div>${f.diet ? `<div class="small" style="margin-top:6px">${esc(f.diet.file)}: ${f.diet.meals.length} meals, ${f.diet.kcal} kcal, ${f.diet.protein} g protein.</div>` : ""}` : ""}</div>
+  <div class="btnrow" style="position:sticky;bottom:calc(70px + env(safe-area-inset-bottom));background:var(--bg);padding:8px 0"><button class="primary" data-act="nb-create" style="flex:1">Create block</button><button data-act="nb-cancel">Cancel</button></div>`;
+}
+function nbRead() {
+  const f = cur.nb; if (!f || !$("#nb-name")) return f;
+  f.name = $("#nb-name").value; f.start = $("#nb-start").value; f.weeks = $("#nb-weeks").value; f.ck = Number($("#nb-ck").value);
+  f.pattern = $("#nb-pattern").value; if ($("#nb-custom")) f.custom = $("#nb-custom").value; f.deload = $("#nb-deload").checked; f.drops = $("#nb-drops").checked;
+  f.exFrom = $("#nb-ex").value; f.dietFrom = $("#nb-diet").value;
+  if ($$("[data-nbday]").length) f.trainDays = $$("[data-nbday]").filter(x => x.checked).map(x => Number(x.dataset.nbday));
+  return f;
+}
+function viewDietImport() {
+  const d = cur.dietDraft; if (!d) { go("#/food"); return ""; }
+  const t = dietTotals(d), blocks = blocksSorted().reverse(), here = (ctxFor(todayIso()) || {}).block || viewBlock();
+  const inp = (k, l) => `<label class="f"><span>${l}</span><input data-dt="${k}" inputmode="decimal" value="${esc(d[k] ?? "")}"></label>`;
+  return `<div class="card"><h3>${esc(d.file || "Diet plan")}</h3><div class="muted small">${d.meals.length} meals adding up to ${t.kcal} kcal · P ${t.protein} g · C ${t.carbs} g · F ${t.fat} g</div></div>
+  ${d.meals.map(m => `<div class="card small"><b>${esc(m.time ? m.time + " " : "")}${esc(m.name)}</b>${m.note ? ` <span class="muted">(${esc(m.note)})</span>` : ""}<div style="margin-top:4px">${m.items.map(esc).join("<br>") || '<span class="muted">No items listed</span>'}</div><div class="muted" style="margin-top:4px">${m.kcal} kcal · P ${m.p} g · C ${m.c} g · F ${m.f} g</div></div>`).join("")}
+  <div class="card"><h3>Daily targets</h3><div class="muted small">Filled from the meals unless your file set them. Change them if your targets differ.</div>
+    <div class="grid2">${inp("kcal", "kcal")}${inp("protein", "Protein g")}${inp("carbs", "Carbs g")}${inp("fat", "Fat g")}</div>
+    <div class="grid2">${inp("stepsTarget", "Steps target")}${inp("fibre", "Fibre g")}</div>
+    <div class="grid2">${inp("weeklyTargetMin", "Weekly weight loss, kg (from)")}${inp("weeklyTargetMax", "Weekly weight loss, kg (to)")}</div>
+    <label class="f"><span>Running it notes (one per line)</span><textarea data-dt="notes">${esc((d.notes || []).join("\n"))}</textarea></label></div>
+  <div class="card"><h3>Use it for</h3><select id="di-block">${blocks.map(b => `<option value="${esc(b.id)}" ${here && here.id === b.id ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select>
+    <label class="chk"><input type="checkbox" id="di-later">Also every later block</label><div class="muted small" style="margin-top:4px">This replaces the meal plan in the chosen block. Ticks you've already logged stay as they are.</div></div>
+  <div class="btnrow" style="position:sticky;bottom:calc(70px + env(safe-area-inset-bottom));background:var(--bg);padding:8px 0"><button class="primary" data-act="di-save" style="flex:1">Use this diet plan</button><button data-act="di-cancel">Cancel</button></div>`;
+}
+function viewFormats() {
+  const b = (ctxFor(todayIso()) || {}).block || viewBlock();
+  const tbl = cols => `<table class="trouble" style="font-size:13px"><tr><th>Column</th><th>What goes in it</th></tr>${Object.entries(cols).map(([k, v]) => `<tr><td><code>${k}</code></td><td>${esc(v)}</td></tr>`).join("")}</table>`;
+  return `<div class="card"><h3>Training block (CSV)</h3><p class="small">One row per exercise, with a header row. Make it in Excel or Google Sheets and save as CSV. Days with no rows are rest days. The block's name, start date, weeks and effort pattern are set in the New block form.</p><p class="small"><b>Gym swaps:</b> fill <code>swap_gym</code> and <code>swap_to</code> to do something else at one gym, e.g. Pendulum Squat with swap_gym NLG and swap_to Hack Squat. Put <code>out</code> in swap_to to leave the exercise out at that gym. For a second gym, add another row with the same day and exercise and just the two swap columns filled. Gym names can be the full name or the short one in brackets.</p>${tbl(BLOCK_COLS)}
+    <div class="btnrow"><button data-act="tpl-block">Download template${b ? " (your current block)" : ""}</button></div></div>
+  <div class="card"><h3>Diet plan (CSV)</h3><p class="small">One row per food item, with a header row. Rows with the same meal name and time make one meal, in the order they appear. Calories and macros can go on each item or on just the first item of a meal; they're added up either way. Lines starting with # are ignored.</p>${tbl(DIET_COLS)}
+    <div class="btnrow"><button data-act="tpl-diet-csv">Download template${b && b.nutrition && b.nutrition.meals.length ? " (your current plan)" : ""}</button></div></div>
+  <div class="card"><h3>Diet plan (JSON)</h3><p class="small">The complete format: everything in the CSV plus daily targets, notes, a steps target and the weekly weight loss goal used by the check-in.</p>
+<pre class="small" style="white-space:pre-wrap;background:var(--surface-2);padding:10px;border-radius:8px">{
+  "kcal": 2070, "protein": 170, "carbs": 186, "fat": 63, "fibre": 28,
+  "stepsTarget": 10000,
+  "weeklyTargetMin": 0.25, "weeklyTargetMax": 0.5, "reviewDays": 14,
+  "notes": ["Weigh meat cooked, rice dry."],
+  "meals": [
+    { "time": "07:30", "name": "Breakfast", "note": "scrambled",
+      "items": ["2 whole eggs", "30 g oats"],
+      "kcal": 410, "p": 28, "c": 30, "f": 18 }
+  ]
+}</pre>
+    <div class="btnrow"><button data-act="tpl-diet-json">Download template${b && b.nutrition && b.nutrition.meals.length ? " (your current plan)" : ""}</button></div></div>
+  <div class="card"><h3>Whole block (JSON)</h3><p class="small">For a complete copy of a block, including weeks, rules and the meal plan, use Export on the Blocks page. The file can be imported back with Import block JSON.</p></div>`;
 }
 const isValidDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || "") && !isNaN(parse(s));
 function setPath(o, path, v) { const k = path.split("."); for (let i = 0; i < k.length - 1; i++) o = o[k[i]]; o[k[k.length - 1]] = v; }
@@ -1809,6 +2008,7 @@ async function sanityAsk(t) {
 }
 document.addEventListener("change", async e => {
   const t = e.target;
+  if ((t.id && t.id.startsWith("nb-")) || (t.dataset && t.dataset.nbday)) { nbRead(); if (t.tagName === "SELECT" || t.type === "checkbox" || ["nb-weeks", "nb-start", "nb-custom"].includes(t.id)) render(true); return; }
   if (t.closest(".row") && t.dataset.f) { if (!(await sanityOk(t))) return; return saveRow(t.closest(".row")); }
   if (t.dataset.daily) {
     const k = t.dataset.daily, v = k === "notes" ? t.value : num(t.value);
@@ -2137,13 +2337,57 @@ document.addEventListener("click", async e => {
     case "wipe": if (await confirmAsk("Delete every block, log and setting on this phone? Back up first if in doubt.")) { await clearAll(); await setMeta("seeded", true); toast("All data deleted"); go("#/more"); render(); } break;
     case "del-day": { const d = el.dataset.d; if (!(await confirmAsk(`Delete everything logged for ${fmtDate(d)}? The daily log and meals are kept.`))) return; for (const s of [...S.sets.values()]) if (s.date === d) await remove("sets", s.id); if (S.sessions.has(d)) await remove("sessions", d); render(true); break; }
     case "blk-seed": await save("blocks", normaliseBlock(clone(SEED))); render(); break;
-    case "blk-new": {
+    case "blk-new": cur.nb = null; go("#/newblock"); break;
+    case "blk-new-quick": {
       const r = await ask("New block", [{ label: "Name", value: "" }, { label: "Start date (Monday)", type: "date", value: mondayOf(addDays(todayIso(), 7)) }, { label: "Weeks", type: "number", value: 6 }], "Create");
       if (!r) return; const w = Math.max(1, Number(r[2]) || 6);
       const b = normaliseBlock({ id: uid("blk"), name: r[0] || "New block", startDate: r[1], weeks: [...Array(w)].map(() => ({ rir: "2" })), days: [] });
       b.nutrition = clone(viewBlock()?.nutrition || { meals: [], notes: [] });
       await save("blocks", b); go("#/edit/" + b.id); break;
     }
+    case "nb-csv": {
+      nbRead(); const fl = await pickFileAny(".csv,.txt,text/csv"); if (!fl) return;
+      const r = blockDaysFromCSV(fl.text);
+      if (!r.days) { await ask("Can't read that block file", r.errs.slice(0, 6).map(t => ({ type: "info", text: t }))); return; }
+      if (!r.days.length) { await ask("No exercises found", [{ type: "info", text: "Check the file has a header row and one row per exercise." }, ...r.errs.slice(0, 4).map(t => ({ type: "info", text: t }))]); return; }
+      if (r.errs.length || r.warns.length) await ask(r.errs.length ? "Some rows were skipped" : "Check these rows", [...r.errs, ...r.warns].slice(0, 8).map(t => ({ type: "info", text: t })));
+      cur.nb.csv = { file: fl.name, days: r.days, errs: r.errs, gymSwaps: r.gymSwaps }; render(true); break;
+    }
+    case "nb-diet": { nbRead(); const d = await readDietFile(); if (d) { cur.nb.diet = d; render(true); } break; }
+    case "nb-cancel": cur.nb = null; go("#/blocks"); break;
+    case "nb-create": {
+      const f = nbRead(), n = Math.round(Number(f.weeks));
+      if (!f.name.trim()) return toast("Give the block a name");
+      if (!isValidDate(f.start)) return toast("Choose a start date");
+      if (!(n >= 1 && n <= 26)) return toast("Weeks must be between 1 and 26");
+      if (f.pattern === "custom" && !f.custom.trim()) return toast("Enter the RIR for each week");
+      let days = [], extra = {};
+      if (f.exFrom === "tpl") { const t = normaliseBlock(clone(SEED)); days = t.days; extra = { rules: t.rules, keyLifts: t.keyLifts, volumeTargets: t.volumeTargets }; }
+      else if (f.exFrom === "csv") { if (!f.csv) return toast("Choose the CSV file first"); days = clone(f.csv.days); extra = { gymSwaps: clone(f.csv.gymSwaps || {}) }; }
+      else if (f.exFrom === "blank") { if (!f.trainDays.length) return toast("Pick at least one training day"); days = f.trainDays.map(d => ({ dow: d, pm: "Session", am: "", type: "weights", exercises: [] })); }
+      else { const src = S.blocks.get(f.exFrom); if (!src) return toast("Choose where the exercises come from"); days = clone(src.days); extra = { rules: clone(src.rules || []), keyLifts: clone(src.keyLifts || []), volumeTargets: clone(src.volumeTargets || {}), imTarget: src.imTarget, gymSwaps: clone(activeGymSwaps(src, mondayOf(f.start))) }; }
+      let nutrition = { meals: [], notes: [] };
+      if (f.dietFrom === "copy" && viewBlock()) nutrition = clone(viewBlock().nutrition || nutrition);
+      else if (f.dietFrom === "file") { if (!f.diet) return toast("Choose the diet plan file first"); const { file, ...dd } = f.diet; nutrition = dd; }
+      if (extra.gymSwaps) for (const p of Object.values(extra.gymSwaps)) { p.from = mondayOf(f.start); delete p.to; }
+      const b = normaliseBlock({ id: uid("blk"), name: f.name.trim(), startDate: mondayOf(f.start), weeks: weeksFor(n, f.pattern, f.deload, f.drops, f.custom), days, nutrition, checkinDow: f.ck, ...extra });
+      const errs = validateBlock(b); if (errs.length) return ask("Can't create the block yet", errs.slice(0, 6).map(t => ({ type: "info", text: t })));
+      await save("blocks", b); cur.nb = null; cur.draft = null; toast("Block created. Check the exercises, then Save."); go("#/edit/" + b.id); break;
+    }
+    case "diet-import": { const d = await readDietFile(); if (!d) return; cur.dietDraft = d; go("#/diet"); break; }
+    case "di-cancel": cur.dietDraft = null; go("#/food"); break;
+    case "di-save": {
+      const d = cur.dietDraft; if (!d) return;
+      for (const x of $$("[data-dt]")) { const k = x.dataset.dt; if (k === "notes") d.notes = x.value.split("\n").map(t => t.trim()).filter(Boolean); else { const v = num(x.value); if (v == null) delete d[k]; else d[k] = v; } }
+      const first = S.blocks.get($("#di-block").value); if (!first) return toast("Choose a block");
+      const targets = $("#di-later").checked ? blocksSorted().filter(b => b.startDate >= first.startDate) : [first];
+      const { file, ...plan } = d;
+      for (const b0 of targets) { const b = clone(b0); b.nutrition = clone(plan); await save("blocks", b); }
+      cur.dietDraft = null; toast(`Diet plan applied to ${targets.length === 1 ? targets[0].name : targets.length + " blocks"}`); go("#/food"); break;
+    }
+    case "tpl-block": { const b = (ctxFor(todayIso()) || {}).block || viewBlock(); download("training-block-template.csv", b ? blockCSV(b) : csvLine(Object.keys(BLOCK_COLS)) + "\nMon,Chest & Back,,A1,Incline DB Press,4,8,10,0,Chest,,Straight into A2,no,\n", "text/csv"); break; }
+    case "tpl-diet-csv": { const b = (ctxFor(todayIso()) || {}).block || viewBlock(); download("diet-plan-template.csv", b && b.nutrition && b.nutrition.meals.length ? dietCSV(b.nutrition) : csvLine(Object.keys(DIET_COLS)) + "\n07:30,Breakfast,2 whole eggs,140,12,1,10,\n", "text/csv"); break; }
+    case "tpl-diet-json": { const b = (ctxFor(todayIso()) || {}).block || viewBlock(); download("diet-plan-template.json", dietJSON(b && b.nutrition && b.nutrition.meals.length ? b.nutrition : { kcal: 2000, protein: 150, carbs: 200, fat: 65, meals: [{ time: "07:30", name: "Breakfast", note: "", items: ["2 whole eggs"], kcal: 140, p: 12, c: 1, f: 10 }], notes: [] })); break; }
     case "blk-clone": {
       const src = S.blocks.get(el.dataset.id); let start = mondayOf(addDays(blockEnd(src), 1)); if (start <= blockEnd(src)) start = addDays(start, 7);
       const r = await ask("Clone block forward", [{ type: "info", text: "Copies the exercises, weeks, rules and meal plan. Logged data is not copied, but progression picks up from your history." }, { label: "Name", value: src.name.replace(/\s*\(copy\)$/, "") + " (copy)" }, { label: "Start date (Monday)", type: "date", value: start }], "Clone");
@@ -2436,6 +2680,9 @@ function render(keepScroll) {
     case "ex": html = viewExercise(decodeURIComponent(a || "")); title = "Exercise"; tab = "more"; break;
     case "blocks": html = viewBlocks(); title = "Blocks"; tab = "more"; break;
     case "edit": html = viewEdit(a); title = "Edit block"; tab = "more"; break;
+    case "newblock": html = viewNewBlock(); title = "New block"; tab = "more"; break;
+    case "diet": html = viewDietImport(); title = "Import diet plan"; tab = "more"; break;
+    case "formats": html = viewFormats(); title = "Formats and templates"; tab = "more"; break;
     default: html = viewDay(todayIso()); tab = "today";
   }
   $("#view").innerHTML = html; $("#title").textContent = title; hydratePhotos(); markEnterKeys(); if ($("#photo-status")) refreshPhotoStatus();
