@@ -182,6 +182,7 @@ button.addex{display:block;width:calc(100% - 60px);margin:0 0 12px;padding:12px;
 .bwbtn.on{background:var(--series-1);color:#fff;border-color:var(--series-1)}
 .orderbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .extools .mv{min-width:44px;font-size:16px}
+a.demo{font-size:12px;font-weight:500;margin-left:6px;color:var(--series-1);text-decoration:none;white-space:nowrap}
 .exnote{display:flex;gap:8px;align-items:center;font-size:13px;background:var(--surface-2);border-radius:8px;padding:6px 10px;margin:8px 0 4px}
 .exnote.empty{background:none;padding:0;margin:6px 0 2px}.exnote .ico{color:var(--text-secondary)}
 .gnotes .exnote{margin:4px 0}
@@ -365,15 +366,29 @@ function lightFor(date, name) {
 const lightAny = date => [...S.blocks.values()].some(b => (b.light || []).some(l => date >= l.from && date <= l.to));
 function prevNormal(name, date) { let p = prevSession(name, date, true); while (p && lightFor(p.date, name)) p = prevSession(name, p.date, true); return p; }
 // ---- recovery: readiness, Body Battery, sleep and back score for the day
+// ---- recovery, judged against your own recent normal rather than fixed numbers
+// Your 14-day average (needs at least 3 entries before the day in question)
+function baseline(date, k) {
+  const v = []; for (let i = 1; i <= 14; i++) { const x = (S.daily.get(addDays(date, -i)) || {})[k]; if (x != null && x !== "") v.push(Number(x)); }
+  return v.length >= 3 ? v.reduce((a, z) => a + z, 0) / v.length : null;
+}
 function recoveryOn(date) {
   const dl = S.daily.get(date) || {}, r = k => dl[k] == null || dl[k] === "" ? null : Number(dl[k]);
   const rd = r("readiness"), bb = r("bb"), ss = r("sleepScore"), sl = r("sleep"), bk = r("back");
   if ([rd, bb, ss, sl, bk].every(v => v == null)) return null;
   let lvl = 0; const why = [], bump = (l, t) => { lvl = Math.max(lvl, l); why.push(t); };
-  if (rd != null) { if (rd < 50) bump(2, `readiness ${rd}`); else if (rd < 65) bump(1, `readiness ${rd}`); }
-  if (bb != null) { if (bb < 35) bump(2, `Body Battery ${bb}`); else if (bb < 50) bump(1, `Body Battery ${bb}`); }
-  if (sl != null && sl < 6) bump(1, `${fmtN(sl, 1)} h sleep`);
-  if (ss != null && ss < 60) bump(1, `sleep score ${ss}`);
+  const rel = (k, v, label, midDrop, lowDrop, floor, fixMid) => {
+    const base = baseline(date, k);
+    if (v < floor) return bump(2, `${label} ${v}`);
+    if (base != null) { const gap = Math.round(base - v); if (gap >= lowDrop) bump(2, `${label} ${v}, ${gap} below your usual ${Math.round(base)}`); else if (gap >= midDrop) bump(1, `${label} ${v}, ${gap} below your usual ${Math.round(base)}`); }
+    else if (v < fixMid) bump(1, `${label} ${v}`);
+  };
+  if (rd != null) rel("readiness", rd, "readiness", 10, 20, 40, 55);
+  else { // Training Readiness already includes sleep and Body Battery, so use these only when it is missing
+    if (bb != null) rel("bb", bb, "Body Battery", 15, 25, 30, 45);
+    if (sl != null && sl < 5.5) bump(1, `${fmtN(sl, 1)} h sleep`);
+    if (ss != null) rel("sleepScore", ss, "sleep score", 15, 25, 40, 55);
+  }
   if (bk != null) { if (bk >= 5) bump(2, `back ${bk}/10`); else if (bk >= 3) bump(1, `back ${bk}/10`); }
   return { lvl, why, back: bk ?? 0, rd, bb, ss, sl };
 }
@@ -399,7 +414,7 @@ function recoveryBanner(date, c) {
   if (!c || c.day.type !== "weights" || c.week.deload) return "";
   const rec = recoveryOn(date);
   if (!rec) return date === todayIso() ? `<div class="card small recov"><b>Tailor today's prompts:</b> add this morning's readiness, Body Battery and back score in the Daily log below.</div>` : "";
-  const parts = [rec.rd != null ? `readiness ${rec.rd}` : "", rec.bb != null ? `Body Battery ${rec.bb}` : "", rec.sl != null ? `${fmtN(rec.sl, 1)} h sleep` : "", rec.back ? `back ${rec.back}/10` : ""].filter(Boolean).join(", ");
+  const parts = rec.why.length ? rec.why.join("; ") : [rec.rd != null ? `readiness ${rec.rd}` : "", rec.bb != null ? `Body Battery ${rec.bb}` : "", rec.sl != null ? `${fmtN(rec.sl, 1)} h sleep` : ""].filter(Boolean).join(", ");
   const [cls, head, tip] = rec.lvl === 2 ? ["bad", "Low recovery", "Hold last session's loads, cap sets at 2 RIR, skip drop sets. A shorter session is fine."]
     : rec.lvl === 1 ? ["warn", "Middling recovery", "Repeat last session's loads rather than adding, and cap sets at 2 RIR."]
     : ["good", "Good recovery", "Train as planned."];
@@ -484,6 +499,14 @@ function giantPresets() {
 }
 const exNames = ex => ex.parts || [ex.name];
 function exLogged(date, ex) { return ex.parts ? Math.min(...ex.parts.map(pn => workSets(setsOn(date, pn)).length)) : workSets(setsOn(date, ex.name)).length; }
+// Exercise animations: links to the hasaneyldrm/exercises-dataset on GitHub (media © Gym visual, linked not copied).
+// byName holds hand-picked matches for the plan; catalogue entries carry their own matched file in "v".
+const VID = {"base":"https://github.com/hasaneyldrm/exercises-dataset/blob/7455efae41b330c265e7cd4b78dfa848e7ce5ebd/videos/","credit":"\u00a9 Gym visual \u2014 https://gymvisual.com/","src":"https://github.com/hasaneyldrm/exercises-dataset","byName":{"Abdominal Machine":"1452-Wgaz7pm.gif","Barbell Back Squat":"0043-qXTaZnJ.gif","Bodyweight Walking Lunge":"1460-IZVHb27.gif","Bulgarian Split Squat":"0410-qx4fgX7.gif","Cable Crunch":"0175-WW95auq.gif","Cable Face Pull":"0203-wqNPGCg.gif","Cable Flye":"0227-Pr9Rhf4.gif","Cable Lateral Raise":"0178-goJ6ezq.gif","Cable Rear Delt Fly":"0154-aqvSOQE.gif","Cable Reverse Flye":"0154-aqvSOQE.gif","Cable Triceps Pushdown":"0241-gAwDzB3.gif","Chest Supported Row":"0327-7vG5o25.gif","Chest Supported T-Bar Row":"0606-aaXr7ld.gif","DB Lateral Raise":"0334-DsgkuIt.gif","Db reverse flys":"0383-EAs3xL9.gif","Dumbbell Bicep Curl":"0294-NbVPDMW.gif","Dumbbell Flyes":"0308-yz9nUhF.gif","Dumbbell Squat":"0413-HsvHqgf.gif","EZ Bar Curl":"0447-6TG6x2w.gif","Flat Machine Press":"0576-DOoWcnA.gif","Hack Squat":"0743-Qa55kX1.gif","Hanging Leg Raise":"0472-I3tsCnC.gif","High Pulley Cable Overhead Extension":"1722-1xHyxys.gif","Hip Abduction":"0597-CHpahtl.gif","Hip Adduction":"0598-oHsrypV.gif","Thigh Abductor":"0597-CHpahtl.gif","Thigh Adductor":"0598-oHsrypV.gif","Hip Thrust (machine or BB)":"1409-qKBpF7I.gif","Incline DB Hammer Curl":"0320-ByX0WxV.gif","Incline DB Press":"0314-ns0SIbU.gif","Lat Pulldown":"0150-eYnzaCm.gif","Leg Extension":"0585-my33uHU.gif","Leg Press":"0739-10Z2DXU.gif","Leverage Iso Row":"1313-oROuvrX.gif","Lying Leg Curl":"0586-17lJ1kr.gif","Machine Lateral Raise":"0584-dRTfGZT.gif","Neutral Grip Lat Pulldown":"2616-4c9BhzB.gif","Overhead Cable Triceps Ext":"0194-2IxROQ1.gif","Tricep Rope Extension":"0194-2IxROQ1.gif","Rope Tricep Pushdown":"0200-dU605di.gif","Pec Deck":"0596-v3xmPAR.gif","Reverse Pec Deck":"0602-myfUsKf.gif","Reverse Flyes":"0383-EAs3xL9.gif","Pull Ups / Chin Ups":"0652-lBDjFxJ.gif","Romanian Deadlift":"0085-wQ2c4XD.gif","Seated Calf Raise":"0594-bOOdeyc.gif","Seated DB Overhead Press":"0405-znQUdHY.gif","Seated Leg Curl":"0599-Zg3XY7P.gif","Side Laterals to Front Raise":"0335-xMjBKwn.gif","Smith Machine Bench Press":"0748-trqKQv2.gif","Standing Calf Raise":"0605-ykUOVze.gif","Weighted Dips":"0251-9WTm7dq.gif"},"note":{"Hip Thrust (machine or BB)":"closest available: glute bridge","Bulgarian Split Squat":"split squat with dumbbells","Cable Face Pull":"rope face pull"}};
+function demoUrl(name, catId) {
+  const f = VID.byName[name] || (CAT && catId && CAT.byId ? (CAT.byId.get(catId) || {}).v : null) || (CAT && CAT.byName ? (CAT.byName.get(String(name).toLowerCase()) || {}).v : null);
+  return f ? VID.base + f : null;
+}
+const demoLink = (name, catId, label) => { const u = demoUrl(name, catId); return u ? `<a class="demo" href="${esc(u)}" target="_blank" rel="noopener" title="Animation of ${esc(name)}, © Gym visual">${label || "▶ Demo"}</a>` : ""; };
 const exKey = ex => ex.addId ? "add:" + ex.addId : (ex.orig || ex.name);
 function orderKeys(date, c) {
   const ses = S.sessions.get(date) || {}, bo = (c.block.orders || {})[c.day.dow];
@@ -720,8 +743,9 @@ function giantCard(date, c, ex, i) {
     ${ex.replaces && ex.replaces.length ? `<div class="presc">Includes the separate ${esc(ex.replaces.join(" and "))} slot${ex.replaces.length > 1 ? "s" : ""}</div>` : ""}
     <div class="extools"><button class="mv" data-act="ex-up" aria-label="Move up">↑</button><button class="mv" data-act="ex-down" aria-label="Move down">↓</button><button data-act="swap">Edit</button><button data-act="ex-remove">Remove</button></div></div></div>
     ${ex.swap ? `<div class="note small" style="display:flex;gap:8px;align-items:center"><span style="flex:1">In place of ${esc(ex.orig)}, ${swapWhen(ex)}.</span><button data-act="unswap" data-how="${ex.swap}" style="padding:5px 10px">Undo</button></div>` : ""}
+    ${ex.sepW && parts.some(pn => demoUrl(pn)) ? `<div class="small" style="margin:6px 0 2px">Demos: ${parts.map((pn, pi) => demoLink(pn, null, `▶ ${pi + 1}`)).filter(Boolean).join(" ")}</div>` : ""}
     ${ex.sepW ? `<div class="chips" style="margin:6px 0 2px">${parts.map((pn, pi) => tag(progs[pi].cls) ? `<span class="small muted">${pi + 1}.</span>${tag(progs[pi].cls)}` : "").join(" ")}</div>` : ""}
-    <ol class="gparts">${parts.map((pn, pi) => { const pv = prevs[pi]; const last = pv ? workSets(pv.sets).map(x => `${fmtN(lb ? (x.lbv ?? toLb(x.kg)) : x.kg)}×${x.reps}`).join(", ") : ""; return `<li><b>${esc(pn)}</b> ${tag(progs[pi].cls)}${last ? `<div class="muted small">Last (${fmtShort(pv.date)}): ${esc(last)}</div>` : ""}</li>`; }).join("")}</ol>
+    <ol class="gparts">${parts.map((pn, pi) => { const pv = prevs[pi]; const last = pv ? workSets(pv.sets).map(x => `${fmtN(lb ? (x.lbv ?? toLb(x.kg)) : x.kg)}×${x.reps}`).join(", ") : ""; return `<li><b>${esc(pn)}</b> ${demoLink(pn)} ${tag(progs[pi].cls)}${last ? `<div class="muted small">Last (${fmtShort(pv.date)}): ${esc(last)}</div>` : ""}</li>`; }).join("")}</ol>
     ${gymOn(date) ? `<div class="gnotes">${parts.map((pn, pi) => noteLine(date, pn, (pi + 1) + ". " + pn)).join("")}</div>` : ""}
     <div class="rows">${ex.sepW ? `<div class="rowh" style="${sepCols}"><span></span><span>Movement</span><button class="unitbtn" data-act="unit" aria-label="Switch between kg and lb">${U} ⇄</button><span>reps</span><span></span></div>` : `<div class="rowh" style="${cols}"><span></span><button class="unitbtn" data-act="unit" aria-label="Switch between kg and lb">${U} ⇄</button>${parts.map((_, pi) => `<span>reps ${pi + 1}</span>`).join("")}<span></span></div>`}${rows}</div>
     ${lb ? `<div class="muted small" style="margin-top:2px">Entering in lb. Each set is converted and saved in kg.</div>` : ""}
@@ -755,7 +779,7 @@ function exCard(date, c, ex, i) {
   const prevTxt = prev ? workSets(prev.sets).map(s => `${wTxt(s, lb)}×${s.reps}`).join(", ") + (lb && workSets(prev.sets).some(s => !s.bw || s.kg > 0) ? " lb" : "") : "", prevGym = prev ? gymOn(prev.date) : "";
   const howId = ex.cat || (catFor(ex) && catFor(ex).i);
   return `<div class="card ex" data-lb="${lb ? 1 : 0}" data-bw="${bw ? 1 : ""}" data-group="${esc(ex.group || "")}" data-key="${esc(exKey(ex))}" data-ex="${esc(ex.name)}" data-orig="${esc(ex.orig || ex.name)}" data-muscle="${esc(ex.muscle || "")}" data-rest="${ex.rest || 0}" data-ns="${nS}" data-nw="${nW}" data-base="${base}" data-added="${ex.added || ""}" data-addid="${esc(ex.addId || "")}">
-    <div class="top"><div class="badge">${esc(ex.group || "")}</div><div style="flex:1"><div class="name">${esc(ex.name)}</div>
+    <div class="top"><div class="badge">${esc(ex.group || "")}</div><div style="flex:1"><div class="name">${esc(ex.name)} ${demoLink(ex.name, ex.cat)}</div>
     ${noteLine(date, ex.name)}${gymLine(date, ex.name)}
     <div class="presc">${nS} × ${ex.repMin} to ${ex.repMax} reps${ex.repNote ? " " + esc(ex.repNote) : ""}${nS !== base ? ` <span class="chip" style="font-size:11px;padding:1px 7px">${nS > base ? "+" : ""}${nS - base} today</span>` : ""}${drop ? " · drop set on the last set" : ""}</div>
     ${ex.cue ? `<div class="presc">${esc(ex.cue)}</div>` : ""}${ex.added ? `<div class="presc">Added ${ex.added === "today" ? "for today" : "to this block"}</div>` : ""}
@@ -825,6 +849,11 @@ function viewPlan() {
       return `<a class="wd ${st === "rest" ? "rest" : ""} ${st === "done" ? "done" : ""} ${st === "part" ? "part" : ""} ${d === today ? "today" : ""}" href="#/day/${d}"><b>${DOW[parse(d).getDay()]}</b>${parse(d).getDate()}<span class="s">${sym}</span></a>`; }).join("")}</div>
     <div class="btnrow"><a class="btn" href="#/checkin/${esc(b.id)}/${wi}">Check-in, ${DOW[parse(ckDate(b, wi)).getDay()]} ${fmtShort(ckDate(b, wi))}</a></div></div>`;
   });
+  { const today = todayIso(), ref = today >= b.startDate && today <= blockEnd(b) ? today : b.startDate, mon = addDays(ref, -((parse(ref).getDay() + 6) % 7));
+    const rows = [1, 2, 3, 4, 5, 6, 7].map(dw => { const d = addDays(mon, dw - 1), c = ctxFor(d); if (!c || c.block.id !== b.id || c.day.type !== "weights") return "";
+      const items = dayExercises(d, c).map(ex => ex.parts ? `<li><b>${esc(ex.name)}</b>: ${ex.parts.map(pn => `${esc(pn)} ${demoLink(pn) || '<span class="muted small">(no demo)</span>'}`).join(", ")}</li>` : `<li>${esc(ex.name)} ${demoLink(ex.name, ex.cat) || '<span class="muted small">(no demo)</span>'}</li>`).join("");
+      return `<div style="margin-top:8px"><b>${DOW[dw % 7]}</b> <span class="muted small">${esc(c.day.pm || "")}</span><ul class="plain" style="margin:4px 0 0">${items}</ul></div>`; }).join("");
+    if (rows) h += `<details class="card"><summary>Exercise demos</summary><div class="muted small">Animations ${esc(VID.credit)}, linked from the <a href="${esc(VID.src)}" target="_blank" rel="noopener">exercises-dataset</a> on GitHub. Each opens in your browser.</div>${rows}</details>`; }
   h += `<details class="card"><summary>Rules</summary><ul class="plain">${(b.rules || []).map(r => `<li style="margin-bottom:6px">${esc(r)}</li>`).join("")}</ul></details>`;
   h += `<details class="card"><summary>Weekly working sets per muscle</summary><table>${Object.entries(b.volumeTargets || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${v}</td></tr>`).join("")}</table></details>`;
   return h;
@@ -1461,6 +1490,8 @@ function viewExercise(id) {
   return `<button data-act="back" style="margin-bottom:10px">‹ Back</button><div class="card"><h2>${esc(e.n)}</h2><div class="chips"><span class="chip">${esc(e.g)}</span>${e.e ? `<span class="chip">${esc(e.e)}</span>` : ""}<span class="chip">${esc(e.l)}</span>${e.m ? `<span class="chip">${esc(e.m)}</span>` : ""}${e.c !== "strength" ? `<span class="chip">${esc(e.c)}</span>` : ""}</div>
     ${pics}<div class="small"><b>Primary:</b> ${esc(e.p.join(", "))}${e.s.length ? `<br><b>Secondary:</b> ${esc(e.s.join(", "))}` : ""}</div>
     ${usedAs.length ? `<div class="small" style="margin-top:6px"><b>In your plan as:</b> ${esc(usedAs.join(", "))}</div>` : ""}</div>
+    ${(() => { const nm = cur.exFrom || e.n, u = demoUrl(nm, e.i), note = VID.note[nm];
+      return u || e.yt ? `<div class="card"><h3>Watch it</h3>${u ? `<a class="btn" href="${esc(u)}" target="_blank" rel="noopener">▶ Watch the animation</a><div class="muted small" style="margin-top:6px">${note ? esc(note[0].toUpperCase() + note.slice(1)) + ". " : ""}Animation ${esc(VID.credit)}, from the <a href="${esc(VID.src)}" target="_blank" rel="noopener">exercises-dataset</a> on GitHub. Opens in your browser.</div>` : ""}${e.yt ? `<div style="margin-top:10px"><a class="btn" href="${esc(e.yt)}" target="_blank" rel="noopener">▶ Video on YouTube</a></div>` : ""}</div>` : ""; })()}
     <div class="card"><h3>How to do it</h3><ol style="margin:0;padding-left:20px">${e.ins.map(x => `<li style="margin-bottom:6px">${esc(x)}</li>`).join("")}</ol></div>
     ${hist.length ? `<div class="card"><h3>Your recent best sets</h3><table>${hist.slice(0, 6).map(h => `<tr><td>${fmtShort(h.d)}</td><td class="small muted">${esc(h.n)}</td><td class="n">${fmtN(h.t.kg)} × ${h.t.reps}</td></tr>`).join("")}</table></div>` : ""}
     <p class="muted small">Exercise data and photos: Free Exercise DB by yuhonas, public domain.</p>`;
@@ -1827,6 +1858,11 @@ document.addEventListener("change", async e => {
   if (act === "cat-f") { CATS[t.dataset.k] = t.value; CATS.n = 60; $("#cat-list").innerHTML = catListHtml(); }
 });
 
+// Open outside links (exercise demos, YouTube) in the phone's browser. In the Android app a "new tab" link would otherwise do nothing.
+document.addEventListener("click", e => {
+  const a = e.target.closest && e.target.closest('a[target="_blank"]'); if (!a || !NATIVE) return;
+  e.preventDefault(); e.stopPropagation(); location.href = a.href;
+}, true);
 document.addEventListener("click", async e => {
   const link = e.target.closest('a[href^="#/"]');
   if (link && TARGET !== "pwa") { e.preventDefault(); go(link.getAttribute("href")); return; }
@@ -2021,8 +2057,8 @@ document.addEventListener("click", async e => {
       } else { await applySwap(date, orig, curName, orig, "block"); toast("Back to the plan"); }
       render(true); break;
     }
-    case "howto": go("#/ex/" + encodeURIComponent(el.dataset.id)); break;
-    case "cat-open": go("#/ex/" + encodeURIComponent(el.dataset.id)); break;
+    case "howto": { const card = el.closest(".ex"); cur.exFrom = card ? card.dataset.ex : null; go("#/ex/" + encodeURIComponent(el.dataset.id)); break; }
+    case "cat-open": cur.exFrom = null; go("#/ex/" + encodeURIComponent(el.dataset.id)); break;
     case "cat-more": CATS.n += 60; $("#cat-list").innerHTML = catListHtml(); break;
     case "back": go("#/" + (cur.backTo && !cur.backTo.startsWith("ex/") ? cur.backTo : "catalog")); break;
     case "ed-catex": {
