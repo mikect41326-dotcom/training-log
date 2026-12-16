@@ -198,6 +198,7 @@ a.demo{font-size:12px;font-weight:500;margin-left:6px;color:var(--series-1);text
 .chk input{width:auto}
 .toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:#000;border:1px solid var(--line);padding:8px 14px;border-radius:10px;z-index:30;font-size:14px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.suppit{display:flex;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line,rgba(127,127,127,.2))}.suppit:first-of-type{border-top:0}.suppedit{border-top:1px solid var(--line,rgba(127,127,127,.25));padding-top:8px;margin-top:8px}.suppedit input{margin-bottom:6px}
 </style>
 </head>
 <body>
@@ -1230,7 +1231,7 @@ function viewMore() {
   const preview = TARGET === "artifact" ? `<div class="card"><h3>Preview build</h3><p class="small">This is the development copy that runs inside Claude. ${MEMORY_ONLY ? "Storage is blocked here, so data lasts until you close it." : "Data entered here stays in this browser only, is separate from the app on your phone, and can be cleared."} Use it to try changes, not to keep your real logs.</p>
     <div class="btnrow"><button data-act="demo">Load demo data</button><button class="danger" data-act="wipe">Reset preview</button></div></div>` : "";
   const days = lb ? diffDays(todayIso(), lb.slice(0, 10)) : null;
-  return preview + `<div class="card"><h3>Training methods</h3><p class="muted small">Warm-up rule, the 9 day split, top and back-off sets, and the intensity techniques you may use.</p><a class="btn primary" href="#/methods">Open training methods</a></div>${hasCacheApi() ? `<div class="card"><h3>Exercise photos offline</h3><p class="muted small">The How to photos for this block's exercises are saved on the phone, so they work with no signal. New exercises are saved automatically when you're online.</p><p class="small" id="photo-status">Checking…</p><button data-act="photos-save">Save photos now</button></div>` : ""}${healthCardHtml()}<div class="card"><h3>Light weeks</h3><p class="muted small">Ease off for a few weeks after a niggle. Prompts suggest reduced weights and charts mark the period.${lightAny(todayIso()) ? ' <span class="chip light">On now</span>' : ""}</p><a class="btn" href="#/light">Set light weeks</a></div><div class="card"><h3>Exercise catalogue</h3><p class="muted small">Over 800 exercises with instructions and photos. Search by muscle or equipment.</p><a class="btn primary" href="#/catalog">Browse exercises</a></div><div class="card"><h3>Training blocks</h3><p class="muted small">Add future blocks, clone this one forward, or edit exercises and meals.</p><a class="btn primary" href="#/blocks">Manage blocks</a></div>
+  return preview + `<div class="card"><h3>Supplements</h3><p class="muted small">${suppPlan() ? (() => { const d = todayIso(), tk = (S.daily.get(d) || {}).supps || {}, due = suppPlan().groups.filter(g => g.items.some(it => suppDue(it, d))); return due.length ? `Today: ${due.filter(g => tk[g.id]).length} of ${due.length} groups taken.` : "Nothing due today."; })() : "Doses, timings, shop links and a daily tick list."}</p><a class="btn primary" href="#/supps">Open supplements</a></div><div class="card"><h3>Training methods</h3><p class="muted small">Warm-up rule, the 9 day split, top and back-off sets, and the intensity techniques you may use.</p><a class="btn primary" href="#/methods">Open training methods</a></div>${hasCacheApi() ? `<div class="card"><h3>Exercise photos offline</h3><p class="muted small">The How to photos for this block's exercises are saved on the phone, so they work with no signal. New exercises are saved automatically when you're online.</p><p class="small" id="photo-status">Checking…</p><button data-act="photos-save">Save photos now</button></div>` : ""}${healthCardHtml()}<div class="card"><h3>Light weeks</h3><p class="muted small">Ease off for a few weeks after a niggle. Prompts suggest reduced weights and charts mark the period.${lightAny(todayIso()) ? ' <span class="chip light">On now</span>' : ""}</p><a class="btn" href="#/light">Set light weeks</a></div><div class="card"><h3>Exercise catalogue</h3><p class="muted small">Over 800 exercises with instructions and photos. Search by muscle or equipment.</p><a class="btn primary" href="#/catalog">Browse exercises</a></div><div class="card"><h3>Training blocks</h3><p class="muted small">Add future blocks, clone this one forward, or edit exercises and meals.</p><a class="btn primary" href="#/blocks">Manage blocks</a></div>
   <div class="card"><h3>History</h3><p class="muted small">Every logged session. Open to edit, or delete a day's log.</p><div class="btnrow" style="margin-top:0"><a class="btn" href="#/history">Open history</a><a class="btn" href="#/import">Import from CSV or photo</a></div></div>
   ${canSync() ? `<div class="card"><h3>Sync with GitHub</h3>${syncCfg() ? `<div class="chips"><span class="chip ${meta("syncErr", null) && !/^Offline/.test(meta("syncErr", "")) ? "bad" : "good"}">${meta("syncErr", null) ? (/^Offline/.test(meta("syncErr", "")) ? "Offline" : "Sync problem") : "Synced " + esc(agoText(meta("syncLast")))}</span></div>` : `<p class="muted small">Share your logs between devices through a private GitHub repo.</p>`}<a class="btn ${syncCfg() ? "" : "primary"}" href="#/sync">${syncCfg() ? "Sync settings" : "Set up sync"}</a></div>` : ""}
   <div class="card"><h3>Backup</h3><p class="small ${days == null || days > 7 ? "" : "muted"}">${lb ? `Last backup ${days === 0 ? "today" : days + " days ago"}.` : "No backup yet."} ${syncCfg() ? "Sync keeps a copy on GitHub, but a monthly backup file is still a good idea." : "Data lives on this device only, so back up weekly."}</p>
@@ -1240,6 +1241,68 @@ function viewMore() {
   ${NATIVE ? `<div class="card"><h3>App version</h3><p class="small muted">Installed Android app. ${syncCfg() ? "Your data is synced to GitHub." : "Data lives inside the app, so back up or set up sync before uninstalling it."}</p></div>` : `<div class="card"><h3>Install</h3><p class="small muted">In Chrome on Android, open the menu and choose Add to home screen (or Install app). It then runs full screen and works offline. An APK version can also be built from your GitHub repo, see the README.</p></div>`}
   <div class="card"><button class="danger" data-act="wipe">Delete all data</button></div>`;
 }
+/* ---------- supplements ---------- */
+// The plan lives in the exnotes store as one record, so it syncs and backs up with everything else.
+// Daily ticks live in daily[date].supps = { groupId: true }.
+const SUPP_ID = "@supps";
+const suppPlan = () => S.exnotes.get(SUPP_ID) || null;
+function suppDays(v) { // "" or "daily" = every day, "none" = on the plan but not on the daily checklist, else a list of days
+  if (Array.isArray(v)) return v; v = String(v ?? "").trim().toLowerCase();
+  if (!v || v === "daily" || v === "every day") return []; if (v === "none" || v === "as needed") return "none";
+  return [...new Set(v.split(/[,\s/&+]+|\band\b/).map(dayNum).filter(Boolean))].sort();
+}
+const suppDaysTxt = d => d === "none" ? "none" : !d || !d.length ? "" : d.map(x => DOW[x % 7]).join(", ");
+const suppDue = (it, date) => it.days !== "none" && (!it.days || !it.days.length || it.days.includes(dowOf(date)));
+function suppNormalise(o) {
+  const gs = (o.groups || []).map((g, gi) => ({ id: g.id || "g" + gi + Math.random().toString(36).slice(2, 6), name: String(g.name || "Group " + (gi + 1)).trim(), when: String(g.when || "").trim(),
+    items: (g.items || []).filter(it => it && String(it.name || "").trim()).map(it => ({ name: String(it.name).trim(), dose: String(it.dose || "").trim(), link: String(it.link || "").trim(), note: String(it.note || "").trim(), days: suppDays(it.days) })) }));
+  return { id: SUPP_ID, groups: gs, notes: String(o.notes || "") };
+}
+const linkify = t => esc(t).replace(/(https?:\/\/[^\s<]+[^\s<.,)])/g, u => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`).replace(/\n/g, "<br>");
+function suppItemHtml(it) {
+  const extra = [it.dose && esc(it.dose), it.days === "none" ? "not on the daily checklist" : it.days && it.days.length ? esc(suppDaysTxt(it.days)) + " only" : ""].filter(Boolean).join(" · ");
+  return `<div class="suppit"><div style="flex:1;min-width:0"><b>${esc(it.name)}</b>${extra ? `<span class="muted"> · ${extra}</span>` : ""}${it.note ? `<div class="muted small">${linkify(it.note)}</div>` : ""}</div>${/^https?:\/\//.test(it.link) ? `<a class="btn" style="padding:4px 10px;flex:none" href="${esc(it.link)}" target="_blank" rel="noopener" aria-label="Open ${esc(it.name)} link">🔗</a>` : ""}</div>`;
+}
+function viewSupps() {
+  const p = suppPlan(), d = todayIso(), dl = S.daily.get(d) || {}, tk = dl.supps || {};
+  const tools = `<div class="btnrow"><button class="primary" data-act="supp-edit">${p ? "Edit plan" : "Create a plan"}</button><button data-act="supp-import">Import plan</button>${p ? `<button data-act="supp-export">Export plan</button>` : ""}</div><div class="muted small" style="margin-top:6px"><a href="#/formats">File format</a> for importing a supplement plan.</div>`;
+  if (!p || !p.groups.length) return `<div class="card"><h3>Supplements</h3><p class="muted small">Keep your supplements, doses, timings and shop links in one place, and tick each group off through the day.</p>${tools}</div>`;
+  const due = p.groups.map(g => ({ g, its: g.items.filter(it => suppDue(it, d)) })).filter(x => x.its.length), done = due.filter(x => tk[x.g.id]).length;
+  let h = `<div class="card"><h3>Today, ${fmtShort(d)}</h3><div class="muted small" style="margin-bottom:6px">${due.length ? `${done} of ${due.length} taken` : "Nothing due today."}</div><div class="ticks">${due.map(({ g, its }) => tickBtn(tk[g.id], "supp-tick", `data-g="${esc(g.id)}"`, `<b>${esc(g.name)}</b>${g.when ? ` <span class="muted small">${esc(g.when)}</span>` : ""}`, its.map(it => esc(it.name) + (it.dose ? " " + esc(it.dose) : "")).join(", "))).join("")}</div></div>`;
+  for (const g of p.groups) h += `<div class="card"><h3>${esc(g.name)}</h3>${g.when ? `<div class="muted small" style="margin:-4px 0 6px">${esc(g.when)}</div>` : ""}${g.items.map(suppItemHtml).join("") || '<p class="muted small">No items.</p>'}</div>`;
+  if (p.notes.trim()) h += `<div class="card"><h3>Notes</h3><div class="small" style="overflow-wrap:anywhere">${linkify(p.notes)}</div></div>`;
+  return h + `<div class="card">${tools}</div>`;
+}
+function viewSuppEdit() {
+  const p = cur.sd = cur.sd || clone(suppPlan() || { id: SUPP_ID, groups: [{ id: "g0", name: "Morning", when: "With breakfast", items: [{ name: "", dose: "", link: "", note: "", days: [] }] }], notes: "" });
+  const inp = (gi, ii, f, v, ph, extra = "") => `<input data-sg="${gi}" data-si="${ii}" data-sf="${f}" value="${esc(v)}" placeholder="${ph}" ${extra}>`;
+  return p.groups.map((g, gi) => `<div class="card"><div class="grid2"><label class="f"><span>Group</span><input data-sg="${gi}" data-sf="name" value="${esc(g.name)}" placeholder="e.g. On wake"></label><label class="f"><span>When</span><input data-sg="${gi}" data-sf="when" value="${esc(g.when)}" placeholder="e.g. with meal 1"></label></div>
+    ${g.items.map((it, ii) => `<div class="suppedit"><div class="grid2">${inp(gi, ii, "name", it.name, "Supplement")}${inp(gi, ii, "dose", it.dose, "Dose, e.g. 2 caps")}</div>
+      ${inp(gi, ii, "link", it.link, "Shop link (https://…)", 'inputmode="url"')}
+      <div class="grid2">${inp(gi, ii, "days", suppDaysTxt(it.days), "Days (blank = daily)")}${inp(gi, ii, "note", it.note, "Note")}</div>
+      <div class="btnrow" style="margin-top:4px"><button data-act="sd-up" data-g="${gi}" data-i="${ii}" ${ii ? "" : "disabled"}>↑</button><button data-act="sd-down" data-g="${gi}" data-i="${ii}" ${ii < g.items.length - 1 ? "" : "disabled"}>↓</button><button class="danger" data-act="sd-del" data-g="${gi}" data-i="${ii}">Remove</button></div></div>`).join("")}
+    <div class="btnrow"><button data-act="sd-add" data-g="${gi}">Add supplement</button><button data-act="sd-gup" data-g="${gi}" ${gi ? "" : "disabled"}>Move group up</button><button class="danger" data-act="sd-gdel" data-g="${gi}">Remove group</button></div></div>`).join("")
+  + `<div class="btnrow" style="margin:0 0 12px"><button data-act="sd-gadd">Add group</button></div>
+  <div class="card"><h3>Notes</h3><div class="muted small">Links and discount codes. Web addresses become tappable.</div><textarea id="sd-notes" rows="6">${esc(p.notes)}</textarea></div>
+  <div class="muted small" style="margin:0 4px 10px">Days: type e.g. "Tue, Fri" for something taken on set days, leave blank for every day, or "none" to keep it on the plan without a daily tick.</div>
+  <div class="btnrow" style="position:sticky;bottom:calc(70px + env(safe-area-inset-bottom));background:var(--bg);padding:8px 0"><button class="primary" data-act="sd-save" style="flex:1">Save plan</button><button data-act="sd-cancel">Cancel</button></div>`;
+}
+function sdRead() {
+  const p = cur.sd; if (!p) return p;
+  for (const x of $$("[data-sf]")) { const g = p.groups[+x.dataset.sg]; if (!g) continue; const f = x.dataset.sf;
+    if (x.dataset.si == null) g[f] = x.value; else { const it = g.items[+x.dataset.si]; if (it) it[f] = f === "days" ? suppDays(x.value) : x.value; } }
+  if ($("#sd-notes")) p.notes = $("#sd-notes").value; return p;
+}
+const SUPP_FORMAT = `{
+  "groups": [
+    { "name": "On wake", "when": "before breakfast",
+      "items": [
+        { "name": "Creatine", "dose": "5 g", "link": "https://…", "days": "", "note": "" },
+        { "name": "Vitamin D", "dose": "2 caps", "days": "Mon, Wed, Fri" }
+      ] }
+  ],
+  "notes": "Shop links, discount codes, anything else."
+}`;
 function viewHistory() {
   const dates = [...new Set([...[...S.sets.values()].filter(s => s.reps > 0 || s.kg > 0).map(s => s.date), ...S.sessions.keys()])].sort().reverse();
   if (!dates.length) return `<div class="card"><h3>History</h3><p class="muted">Nothing logged yet.</p></div>`;
@@ -1493,6 +1556,7 @@ function viewFormats() {
   ]
 }</pre>
     <div class="btnrow"><button data-act="tpl-diet-json">Download template${b && b.nutrition && b.nutrition.meals.length ? " (your current plan)" : ""}</button></div></div>
+  <div class="card"><h3>Supplement plan (JSON)</h3><p class="small">Groups in the order you take them, each with its supplements. Only <code>name</code> is required. <code>days</code> is blank for every day, a list such as "Tue, Fri", or "none" to keep it on the plan without a daily tick.</p><pre class="small" style="white-space:pre-wrap;background:var(--surface-2);padding:10px;border-radius:8px">${esc(SUPP_FORMAT)}</pre></div>
   <div class="card"><h3>Whole block (JSON)</h3><p class="small">For a complete copy of a block, including weeks, rules and the meal plan, use Export on the Blocks page. The file can be imported back with Import block JSON.</p></div>`;
 }
 const isValidDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || "") && !isNaN(parse(s));
@@ -2385,6 +2449,30 @@ document.addEventListener("click", async e => {
       for (const b0 of targets) { const b = clone(b0); b.nutrition = clone(plan); await save("blocks", b); }
       cur.dietDraft = null; toast(`Diet plan applied to ${targets.length === 1 ? targets[0].name : targets.length + " blocks"}`); go("#/food"); break;
     }
+    case "supp-tick": { const g = el.dataset.g, d = todayIso(); await updDaily(d, x => { x.supps = { ...(x.supps || {}) }; if (x.supps[g]) delete x.supps[g]; else x.supps[g] = true; }); render(true); break; }
+    case "supp-edit": cur.sd = null; go("#/suppedit"); break;
+    case "supp-export": { const p = suppPlan(); if (!p) return; download("supplement-plan.json", JSON.stringify({ groups: p.groups.map(({ id, ...g }) => ({ ...g, items: g.items.map(it => ({ ...it, days: suppDaysTxt(it.days) })) })), notes: p.notes }, null, 2)); break; }
+    case "supp-import": {
+      const fl = await pickFileAny(".json,application/json"); if (!fl) return; let o;
+      try { o = JSON.parse(fl.text); } catch (err) { return ask("Can't read that file", [{ type: "info", text: "It isn't valid JSON. See Formats and templates for the layout." }]); }
+      const p = suppNormalise(o), n = p.groups.reduce((a, g) => a + g.items.length, 0);
+      if (!n) return ask("No supplements found", [{ type: "info", text: 'The file needs a "groups" list, each with "items" that have a "name".' }]);
+      if (suppPlan() && !(await confirmAsk(`Replace your supplement plan with ${fl.name} (${p.groups.length} groups, ${n} supplements)?`))) return;
+      await save("exnotes", p); toast(`${n} supplements imported`); go("#/supps"); render(true); break;
+    }
+    case "sd-add": { const p = sdRead(); p.groups[+el.dataset.g].items.push({ name: "", dose: "", link: "", note: "", days: [] }); render(true); break; }
+    case "sd-del": { const p = sdRead(); p.groups[+el.dataset.g].items.splice(+el.dataset.i, 1); render(true); break; }
+    case "sd-up": case "sd-down": { const p = sdRead(), its = p.groups[+el.dataset.g].items, i = +el.dataset.i, j = act === "sd-up" ? i - 1 : i + 1; if (its[j]) [its[i], its[j]] = [its[j], its[i]]; render(true); break; }
+    case "sd-gadd": { const p = sdRead(); p.groups.push({ id: "g" + Date.now().toString(36), name: "", when: "", items: [{ name: "", dose: "", link: "", note: "", days: [] }] }); render(true); break; }
+    case "sd-gup": { const p = sdRead(), i = +el.dataset.g; if (i) [p.groups[i - 1], p.groups[i]] = [p.groups[i], p.groups[i - 1]]; render(true); break; }
+    case "sd-gdel": { const p = sdRead(), g = p.groups[+el.dataset.g]; if (g.items.some(it => it.name.trim()) && !(await confirmAsk(`Remove the ${g.name || "unnamed"} group and its supplements?`))) return; p.groups.splice(+el.dataset.g, 1); render(true); break; }
+    case "sd-cancel": cur.sd = null; go("#/supps"); break;
+    case "sd-save": {
+      const p = suppNormalise(sdRead()); p.groups = p.groups.filter(g => g.items.length || g.name.trim());
+      const bad = p.groups.flatMap(g => g.items).find(it => it.link && !/^https?:\/\//i.test(it.link)); if (bad) return toast(`The link for ${bad.name} needs to start with https://`);
+      if (!p.groups.length && !p.notes.trim()) { if (suppPlan()) await remove("exnotes", SUPP_ID); } else await save("exnotes", p);
+      cur.sd = null; toast("Supplement plan saved"); go("#/supps"); break;
+    }
     case "tpl-block": { const b = (ctxFor(todayIso()) || {}).block || viewBlock(); download("training-block-template.csv", b ? blockCSV(b) : csvLine(Object.keys(BLOCK_COLS)) + "\nMon,Chest & Back,,A1,Incline DB Press,4,8,10,0,Chest,,Straight into A2,no,\n", "text/csv"); break; }
     case "tpl-diet-csv": { const b = (ctxFor(todayIso()) || {}).block || viewBlock(); download("diet-plan-template.csv", b && b.nutrition && b.nutrition.meals.length ? dietCSV(b.nutrition) : csvLine(Object.keys(DIET_COLS)) + "\n07:30,Breakfast,2 whole eggs,140,12,1,10,\n", "text/csv"); break; }
     case "tpl-diet-json": { const b = (ctxFor(todayIso()) || {}).block || viewBlock(); download("diet-plan-template.json", dietJSON(b && b.nutrition && b.nutrition.meals.length ? b.nutrition : { kcal: 2000, protein: 150, carbs: 200, fat: 65, meals: [{ time: "07:30", name: "Breakfast", note: "", items: ["2 whole eggs"], kcal: 140, p: 12, c: 1, f: 10 }], notes: [] })); break; }
@@ -2683,6 +2771,8 @@ function render(keepScroll) {
     case "newblock": html = viewNewBlock(); title = "New block"; tab = "more"; break;
     case "diet": html = viewDietImport(); title = "Import diet plan"; tab = "more"; break;
     case "formats": html = viewFormats(); title = "Formats and templates"; tab = "more"; break;
+    case "supps": html = viewSupps(); title = "Supplements"; tab = "more"; break;
+    case "suppedit": html = viewSuppEdit(); title = "Edit supplements"; tab = "more"; break;
     default: html = viewDay(todayIso()); tab = "today";
   }
   $("#view").innerHTML = html; $("#title").textContent = title; hydratePhotos(); markEnterKeys(); if ($("#photo-status")) refreshPhotoStatus();
