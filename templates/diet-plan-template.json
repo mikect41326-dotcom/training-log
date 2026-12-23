@@ -1,0 +1,95 @@
+{
+  "kcal": 2070,
+  "protein": 170,
+  "carbs": 186,
+  "fat": 63,
+  "fibre": 28,
+  "weeklyTargetMin": 0.25,
+  "weeklyTargetMax": 0.5,
+  "reviewDays": 14,
+  "stepsTarget": 10000,
+  "meals": [
+    {
+      "time": "07:30",
+      "name": "Breakfast",
+      "note": "scrambled, then blended",
+      "items": [
+        "2 whole eggs, large",
+        "3 egg whites, large",
+        "30 g oats",
+        "100 g frozen berries",
+        "10 g almond butter"
+      ],
+      "kcal": 410,
+      "p": 28,
+      "c": 30,
+      "f": 18
+    },
+    {
+      "time": "11:30",
+      "name": "Lunch",
+      "note": "largest plate of the day",
+      "items": [
+        "150 g chicken breast, cooked weight, air fryer",
+        "60 g jasmine rice, dry weight",
+        "150 g green vegetables",
+        "10 g extra virgin olive oil"
+      ],
+      "kcal": 575,
+      "p": 53,
+      "c": 50,
+      "f": 15
+    },
+    {
+      "time": "14:45",
+      "name": "Pre workout",
+      "note": "90 minutes before the first set",
+      "items": [
+        "55 g MFA powder",
+        "85 g banana"
+      ],
+      "kcal": 300,
+      "p": 20,
+      "c": 47,
+      "f": 1
+    },
+    {
+      "time": "17:45",
+      "name": "Post workout",
+      "note": "whole food recovery",
+      "items": [
+        "130 g 5% mince, cooked weight, wok",
+        "200 g potatoes, cooked weight",
+        "100 g green vegetables",
+        "5 g extra virgin olive oil"
+      ],
+      "kcal": 455,
+      "p": 42,
+      "c": 38,
+      "f": 14
+    },
+    {
+      "time": "20:15",
+      "name": "Evening",
+      "note": "slow protein before a 22:00 bed",
+      "items": [
+        "200 g Skyr",
+        "100 g frozen berries",
+        "15 g almond butter",
+        "10 g dark chocolate, 85%"
+      ],
+      "kcal": 330,
+      "p": 27,
+      "c": 21,
+      "f": 15
+    }
+  ],
+  "notes": [
+    "Weighing: meat is cooked weight, rice is dry weight. Weigh nuts and nut butter rather than eyeballing them.",
+    "Creatine: one MFA serving gives roughly 1.8 g, under a maintenance dose. Start 5 g of standalone monohydrate once the tubs run out.",
+    "Salt: MFA carries 0.8 g at meal three. Keep added salt light elsewhere and hold the day to 5 g to 6 g.",
+    "Steps: 10,000 or more daily alongside this.",
+    "Still open: swap the lunch chicken for 130 g cooked salmon twice a week for omega 3. Consider vitamin D through autumn and winter.",
+    "If weight stalls past 14 days, trim 10 g to 15 g of carbohydrate from lunch first."
+  ]
+}

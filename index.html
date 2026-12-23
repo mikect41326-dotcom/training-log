@@ -199,6 +199,7 @@ a.demo{font-size:12px;font-weight:500;margin-left:6px;color:var(--series-1);text
 .toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:#000;border:1px solid var(--line);padding:8px 14px;border-radius:10px;z-index:30;font-size:14px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .suppit{display:flex;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line,rgba(127,127,127,.2))}.suppit:first-of-type{border-top:0}.suppedit{border-top:1px solid var(--line,rgba(127,127,127,.25));padding-top:8px;margin-top:8px}.suppedit input{margin-bottom:6px}
+.xnotes{margin:8px 0 2px}.xnotes .exnote{margin:4px 0}.xnadd{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:4px}.xnlast{margin:4px 2px}
 </style>
 </head>
 <body>
@@ -488,6 +489,7 @@ function dayExercises(date, c) {
 }
 const GIANT_PRESETS = [
   { name: "Triceps tri-set", parts: ["Tricep Rope Extension", "Rope Tricep Pushdown", "High Pulley Cable Overhead Extension"], muscle: "Triceps", sets: 3, repMin: 10, repMax: 12, rest: 60, swapOn: "Overhead Cable Triceps Ext" },
+  { name: "Biceps giant set", parts: ["Dumbbell Bicep Curl", "Cross Body Hammer Curl", "Hammer Curls", "Front Curl"], muscle: "Biceps", sets: 3, repMin: 10, repMax: 12, rest: 0, swapOn: "EZ Bar Curl" },
   { name: "Cable chest, rear delt and abs tri-set", parts: ["Cable Flye", "Cable Reverse Flye", "Cable Crunch"], muscle: "Chest", sets: 3, repMin: 12, repMax: 15, rest: 60, sepW: true, gym: "Nuffield", swapOn: "Reverse Pec Deck", replaces: ["Pec Deck", "Cable Crunch"] },
   { name: "Leg machine giant set", parts: ["Leg Extension", "Seated Leg Curl", "Hip Adduction", "Hip Abduction"], muscle: "Quads", sets: 3, repMin: 12, repMax: 15, rest: 90, sepW: true, swapOn: "Seated Leg Curl", replaces: ["Leg Extension"] }];
 const GFIELDS = ["parts", "sets", "repMin", "repMax", "rest", "muscle", "sepW", "replaces", "gym"];
@@ -706,6 +708,20 @@ function noteLine(date, name, label) {
   return n && n.text ? `<div class="exnote"><span class="ico">⚙</span><span style="flex:1"><b>${label ? esc(label) + " " : ""}at ${esc(gymShort(g))}:</b> ${esc(n.text)}</span><button class="linkbtn" data-act="exnote" data-ex="${esc(name)}">Edit</button></div>`
     : `<div class="exnote empty"><button class="linkbtn" data-act="exnote" data-ex="${esc(name)}">⚙ ${label ? esc(label) + " " : ""}settings at ${esc(gymShort(g))}</button></div>`;
 }
+/* ---------- exercise notes ---------- */
+// Standing note: exnotes `${ex}|note` (shown every session, any gym). Session note: sessions[date].exNotes[ex].
+const exStanding = ex => (S.exnotes.get(ex + "|note") || {}).text || "";
+const exSesNote = (date, ex) => ((S.sessions.get(date) || {}).exNotes || {})[ex] || "";
+function exNoteHistory(ex, before) {
+  const out = []; for (const ss of S.sessions.values()) { const t = (ss.exNotes || {})[ex]; if (t && (!before || ss.date < before)) out.push({ date: ss.date, text: t }); }
+  return out.sort((a, z) => z.date.localeCompare(a.date));
+}
+function notesBlock(date, name) {
+  const st = exStanding(name), today = exSesNote(date, name), last = exNoteHistory(name, date)[0], isToday = date === todayIso();
+  const line = (ico, label, text, act, extra = "") => `<div class="exnote xn"><span class="ico">${ico}</span><span style="flex:1;min-width:0;overflow-wrap:anywhere"><b>${label}:</b> ${esc(text).replace(/\n/g, "<br>")}</span><button class="linkbtn" data-act="${act}" data-ex="${esc(name)}"${extra}>Edit</button></div>`;
+  const adds = [!st ? `<button class="linkbtn" data-act="xn-std" data-ex="${esc(name)}">📌 Exercise note</button>` : "", !today ? `<button class="linkbtn" data-act="xn-ses" data-ex="${esc(name)}">📝 ${isToday ? "Note for today" : "Note for " + fmtShort(date)}</button>` : ""].filter(Boolean);
+  return `<div class="xnotes">${st ? line("📌", "Note", st, "xn-std") : ""}${today ? line("📝", isToday ? "Today" : fmtShort(date), today, "xn-ses") : ""}${last && !today ? `<div class="muted small xnlast">Last note (${fmtShort(last.date)}${gymOn(last.date) ? ", " + esc(gymShort(gymOn(last.date))) : ""}): ${esc(last.text)}</div>` : ""}${adds.length ? `<div class="xnadd">${adds.join("")}</div>` : ""}</div>`;
+}
 function giantCard(date, c, ex, i) {
   const parts = ex.parts, lb = exInLb(ex.name), U = lb ? "lb" : "kg", ses = S.sessions.get(date) || {}, wSet = (ses.warmN || {})[ex.name];
   const got = (pn, k, n) => S.sets.get(setId(date, pn, k, n));
@@ -751,6 +767,7 @@ function giantCard(date, c, ex, i) {
     <div class="rows">${ex.sepW ? `<div class="rowh" style="${sepCols}"><span></span><span>Movement</span><button class="unitbtn" data-act="unit" aria-label="Switch between kg and lb">${U} ⇄</button><span>reps</span><span></span></div>` : `<div class="rowh" style="${cols}"><span></span><button class="unitbtn" data-act="unit" aria-label="Switch between kg and lb">${U} ⇄</button>${parts.map((_, pi) => `<span>reps ${pi + 1}</span>`).join("")}<span></span></div>`}${rows}</div>
     ${lb ? `<div class="muted small" style="margin-top:2px">Entering in lb. Each set is converted and saved in kg.</div>` : ""}
     <div class="setctl"><span class="grp">Rounds<button data-act="set-minus" aria-label="Remove a round">−</button><b>${nS}</b><button data-act="set-plus" aria-label="Add a round">+</button></span><span class="grp">Warm-ups<button data-act="warm-minus" aria-label="Remove a warm-up round">−</button><b>${nW}</b><button data-act="warm-plus" aria-label="Add a warm-up round">+</button></span></div>
+    ${notesBlock(date, ex.name)}
     <div class="exfoot"><button data-act="fill">Fill ${U} from last time</button>${ex.rest ? `<button data-act="rest">Rest ${ex.rest}s</button>` : ""}</div></div>`;
 }
 function exCard(date, c, ex, i) {
@@ -792,6 +809,7 @@ function exCard(date, c, ex, i) {
     ${bw ? `<div class="muted small" style="margin-top:2px">Bodyweight: leave the weight blank for bodyweight only, or enter the weight you add with a belt or vest.</div>` : ""}
     ${lb ? `<div class="muted small" style="margin-top:2px">Entering in lb. Each set is converted and saved in kg.</div>` : ""}
     <div class="setctl"><span class="grp">Sets<button data-act="set-minus" aria-label="Remove a working set">−</button><b>${nS}</b><button data-act="set-plus" aria-label="Add a working set">+</button></span>${bwOk ? `<span class="grp">Bodyweight<button class="bwbtn ${bw ? "on" : ""}" data-act="bw" aria-pressed="${bw}" aria-label="Log as bodyweight">${bw ? "On" : "Off"}</button></span>` : ""}<span class="grp">Warm-ups<button data-act="warm-minus" aria-label="Remove a warm-up set">−</button><b>${nW}</b><button data-act="warm-plus" aria-label="Add a warm-up set">+</button></span></div>
+    ${notesBlock(date, ex.name)}
     <div class="exfoot"><button data-act="fill">Fill ${U} from last time</button>${ex.rest ? `<button data-act="rest">Rest ${ex.rest}s</button>` : ""}</div></div>`;
 }
 function autoMins(date) {
@@ -1584,7 +1602,7 @@ function normaliseBlock(b) {
 function ask(title, fields, okLabel = "OK") {
   return new Promise(res => {
     const m = $("#modal"), sh = $("#modal-sheet");
-    sh.innerHTML = `<h3>${esc(title)}</h3>${fields.map((f, i) => f.type === "info" ? `<p class="small muted">${esc(f.text)}</p>` : `<label class="f"><span>${esc(f.label)}</span><input data-mi="${i}" type="${f.type || "text"}" value="${esc(f.value ?? "")}"></label>`).join("")}<div class="btnrow"><button class="primary" id="m-ok">${esc(okLabel)}</button><button id="m-cancel">Cancel</button></div>`;
+    sh.innerHTML = `<h3>${esc(title)}</h3>${fields.map((f, i) => f.type === "info" ? `<p class="small muted">${esc(f.text)}</p>` : `<label class="f"><span>${esc(f.label)}</span>${f.type === "textarea" ? `<textarea data-mi="${i}" rows="4">${esc(f.value ?? "")}</textarea>` : `<input data-mi="${i}" type="${f.type || "text"}" value="${esc(f.value ?? "")}">`}</label>`).join("")}<div class="btnrow"><button class="primary" id="m-ok">${esc(okLabel)}</button><button id="m-cancel">Cancel</button></div>`;
     m.style.display = "flex";
     const done = v => { m.style.display = "none"; res(v); };
     $("#m-ok").onclick = () => done(fields.map((f, i) => { const el = sh.querySelector(`[data-mi="${i}"]`); return el ? el.value : null; }));
@@ -1756,6 +1774,8 @@ function viewExercise(id) {
     ${(() => { const nm = cur.exFrom || e.n, u = demoUrl(nm, e.i), note = VID.note[nm];
       return u || e.yt ? `<div class="card"><h3>Watch it</h3>${u ? `<a class="btn" href="${esc(u)}" target="_blank" rel="noopener">▶ Watch the animation</a><div class="muted small" style="margin-top:6px">${note ? esc(note[0].toUpperCase() + note.slice(1)) + ". " : ""}Animation ${esc(VID.credit)}, from the <a href="${esc(VID.src)}" target="_blank" rel="noopener">exercises-dataset</a> on GitHub. Opens in your browser.</div>` : ""}${e.yt ? `<div style="margin-top:10px"><a class="btn" href="${esc(e.yt)}" target="_blank" rel="noopener">▶ Video on YouTube</a></div>` : ""}</div>` : ""; })()}
     <div class="card"><h3>How to do it</h3><ol style="margin:0;padding-left:20px">${e.ins.map(x => `<li style="margin-bottom:6px">${esc(x)}</li>`).join("")}</ol></div>
+    ${(() => { const st = names.map(n => ({ n, t: exStanding(n) })).filter(x => x.t), hn = names.flatMap(n => exNoteHistory(n).map(x => ({ ...x, n }))).sort((a, z) => z.date.localeCompare(a.date));
+      return st.length || hn.length ? `<div class="card"><h3>Your notes</h3>${st.map(x => `<div class="exnote"><span class="ico">📌</span><span style="flex:1;overflow-wrap:anywhere">${names.length > 1 ? `<b>${esc(x.n)}:</b> ` : ""}${esc(x.t)}</span></div>`).join("")}${hn.length ? `<table>${hn.slice(0, 12).map(h => `<tr><td style="white-space:nowrap;vertical-align:top"><a href="#/day/${h.date}">${fmtShort(h.date)}</a></td><td class="small">${names.length > 1 ? `<span class="muted">${esc(h.n)}</span><br>` : ""}${esc(h.text)}</td></tr>`).join("")}</table>` : ""}</div>` : ""; })()}
     ${hist.length ? `<div class="card"><h3>Your recent best sets</h3><table>${hist.slice(0, 6).map(h => `<tr><td>${fmtShort(h.d)}</td><td class="small muted">${esc(h.n)}</td><td class="n">${fmtN(h.t.kg)} × ${h.t.reps}</td></tr>`).join("")}</table></div>` : ""}
     <p class="muted small">Exercise data and photos: Free Exercise DB by yuhonas, public domain.</p>`;
 }
@@ -2007,7 +2027,7 @@ async function updSession(date, fn) { const s = clone(S.sessions.get(date) || { 
 async function updCheckin(id, fn) { const s = clone(S.checkins.get(id) || { id }); fn(s); await save("checkins", s); }
 
 // After a set is logged, put the cursor where the next set is entered:
-// superset (A1, A2...): the partner's same set, then back to the first partner's next set; giant set: the next round; otherwise the next set.
+// superset (A1, A2..., including a giant set in one of the slots): the partner's same set, then back to the first partner's next set; giant set: the next round; otherwise the next set.
 function focusRow(row) {
   if (!row) return false;
   const inp = [...row.querySelectorAll("input")].find(x => x.value === "") || row.querySelector('[data-f="reps"]');
@@ -2018,7 +2038,7 @@ function rowIn(card, kind, n) { return card && card.querySelector(`.row[data-kin
 function focusNext(card, row) {
   const kind = row.dataset.kind, n = Number(row.dataset.n), g = card.dataset.group || "", L = g[0];
   const cards = [...document.querySelectorAll(".ex")];
-  const partners = L && /\d/.test(g) && !card.dataset.giant ? cards.filter(x => (x.dataset.group || "")[0] === L && /\d/.test(x.dataset.group || "") && !x.dataset.giant) : [card];
+  const partners = L && /\d/.test(g) ? cards.filter(x => (x.dataset.group || "")[0] === L && /\d/.test(x.dataset.group || "")) : [card]; // a tri-set or giant set in B1 or B2 still alternates with its partner
   const nextInCard = cd => { const rows = [...cd.querySelectorAll(".row")]; const k = rows.findIndex(r => r.dataset.kind === kind && Number(r.dataset.n) === n); return rows.slice(k + 1).find(r => !r.classList.contains("done")); };
   if (partners.length > 1 && kind !== "w") {
     const k = partners.indexOf(card);
@@ -2254,6 +2274,19 @@ document.addEventListener("click", async e => {
       if (t) await save("exnotes", { id, ex, gym: gymShort(g), text: t }); else if (curN) await remove("exnotes", id);
       render(true); break;
     }
+    case "xn-std": {
+      const ex = el.dataset.ex, id = ex + "|note", curN = S.exnotes.get(id);
+      const r = await ask(ex, [{ type: "info", text: "Shown every time you do this exercise, at either gym: form points, what to watch, an injury to work around." }, { label: "Exercise note", value: curN ? curN.text : "", type: "textarea" }], "Save"); if (!r) return;
+      const t = (r[1] || "").trim(); if (t) await save("exnotes", { id, ex, text: t }); else if (curN) await remove("exnotes", id);
+      render(true); break;
+    }
+    case "xn-ses": {
+      const ex = el.dataset.ex, old = exSesNote(date, ex);
+      const r = await ask(`${ex}, ${fmtShort(date)}`, [{ type: "info", text: "Just for this session: how it felt, a twinge, what to change next time. It shows on the card next time you do it." }, { label: "Note", value: old, type: "textarea" }], "Save"); if (!r) return;
+      const t = (r[1] || "").trim(); if (t === old) return;
+      await updSession(date, ss => { ss.exNotes = { ...(ss.exNotes || {}) }; if (t) ss.exNotes[ex] = t; else delete ss.exNotes[ex]; });
+      render(true); break;
+    }
     case "gymcmp": {
       const ex = el.dataset.ex, mode = el.dataset.mode;
       await save("exnotes", { id: ex + "|*", ex, mode });
@@ -2377,8 +2410,8 @@ document.addEventListener("click", async e => {
       toast("Restored"); render(); break;
     }
     case "csv": {
-      const rows = [["date", "block", "session", "exercise", "type", "set", "kg", "reps", "rir", "e1rm"]];
-      for (const s of [...S.sets.values()].sort((a, b) => a.date.localeCompare(b.date) || a.ex.localeCompare(b.ex) || KORDER[a.kind] - KORDER[b.kind] || a.n - b.n)) { const c = ctxFor(s.date); rows.push([s.date, c ? c.block.name : "", c ? c.day.pm : "", s.ex, { w: "warm-up", s: "working", d: "drop" }[s.kind], s.n, s.kg ?? "", s.reps ?? "", s.rir ?? "", s.kind === "s" ? r1(e1rm(s.kg, s.reps, s.rir)) || "" : ""]); }
+      const rows = [["date", "block", "session", "exercise", "type", "set", "kg", "reps", "rir", "e1rm", "note"]], noted = new Set();
+      for (const s of [...S.sets.values()].sort((a, b) => a.date.localeCompare(b.date) || a.ex.localeCompare(b.ex) || KORDER[a.kind] - KORDER[b.kind] || a.n - b.n)) { const c = ctxFor(s.date); rows.push([s.date, c ? c.block.name : "", c ? c.day.pm : "", s.ex, { w: "warm-up", s: "working", d: "drop" }[s.kind], s.n, s.kg ?? "", s.reps ?? "", s.rir ?? "", s.kind === "s" ? r1(e1rm(s.kg, s.reps, s.rir)) || "" : "", (() => { const k = s.date + "|" + s.ex, t = exSesNote(s.date, s.ex); if (!t || noted.has(k)) return ""; noted.add(k); return t; })()]); }
       download(`training-sets-${todayIso()}.csv`, rows.map(r => r.map(v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(",")).join("\n"), "text/csv"); break;
     }
     case "csv-daily": {
