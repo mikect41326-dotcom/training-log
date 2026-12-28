@@ -271,7 +271,7 @@ function tx(store, mode, fn) {
 }
 let _idx = null;
 const SYNC_STORES = ["blocks", "sets", "sessions", "daily", "checkins", "exnotes"];
-const LOCAL_META = ["syncCfg", "syncLast", "syncErr", "tomb", "lastBackup", "exactAsked", "aiKey", "hcOn", "hcAuto", "hcLast", "photoSync", "hcBackfill", "ckRemind"]; // never leave this device
+const LOCAL_META = ["syncCfg", "syncLast", "syncErr", "tomb", "lastBackup", "exactAsked", "aiKey", "hcOn", "hcAuto", "hcLast", "photoSync", "hcBackfill", "ckRemind", "gmKey", "gmTok", "gmOn", "gmAuto", "gmLast", "gmErr", "gmBackfill"]; // never leave this device
 async function save(store, obj, opts = {}) {
   if (SYNC_STORES.includes(store) && !opts.keepU) { obj.u = Date.now(); markDirty(); }
   S[store].set(obj[STORES[store]], obj); if (store === "sets") _idx = null; if (store === "daily") _bwW = null; await tx(store, "readwrite", s => s.put(obj));
@@ -839,9 +839,10 @@ function dailyCard(date, dl, c) {
   const ticked = meals.filter((_, i) => dl.meals && dl.meals[i]);
   const p = ticked.reduce((a, m) => a + (m.p || 0), 0);
   const bwLb = !!meta("bwLb", false), bwShown = dl.weight == null ? "" : bwLb ? (dl.weightLb ?? toLb(dl.weight)) : dl.weight;
-  return `<div class="card"><h3>Daily log</h3>${NATIVE && health() && meta("hcOn", false) ? `<button data-act="hc-import" style="width:100%;margin-bottom:10px">Fill empty boxes from Health Connect</button>` : ""}
+  const gm = dl.garmin || {}, st = gm.stages, gmLine = [gm.hrv && `HRV ${gm.hrv} ms`, gm.rhr && `resting HR ${gm.rhr}`, st && (st.deep || st.rem) && `deep ${st.deep} · REM ${st.rem} · light ${st.light} min`].filter(Boolean).join(" · ");
+  return `<div class="card"><h3>Daily log</h3>${NATIVE && gmOn() ? `<button data-act="gm-import" style="width:100%;margin-bottom:10px">Fill empty boxes from Garmin</button>` : ""}${NATIVE && health() && meta("hcOn", false) ? `<button data-act="hc-import" style="width:100%;margin-bottom:10px">Fill empty boxes from Health Connect</button>` : ""}
     <div class="muted small" style="margin-bottom:6px">Morning scores, 0 to 100</div><div class="grid3">${f("bb", "Body Battery (AM)", "numeric")}${f("sleepScore", "Sleep score", "numeric")}${f("readiness", "Training Readiness", "numeric")}</div><div class="grid3"><label class="f"><span>Weight <button class="unitbtn" data-act="bw-unit" aria-label="Switch body weight between kg and lb">${bwLb ? "lb" : "kg"} ⇄</button></span><input inputmode="decimal" data-daily="weight" value="${esc(bwShown)}">${bwLb && dl.weight != null ? `<span class="muted small">${fmtN(dl.weight, 2)} kg</span>` : ""}</label>${f("steps", "Steps", "numeric")}${f("sleep", "Sleep h", "decimal")}</div>
-    <div class="muted small" style="margin:-4px 0 8px">Weigh after the toilet, before food, same scales.</div>
+    <div class="muted small" style="margin:-4px 0 8px">Weigh after the toilet, before food, same scales.</div>${gmLine ? `<div class="muted small" style="margin:-2px 0 8px">⌚ Garmin: ${esc(gmLine)}</div>` : ""}
     ${meals.length ? `<div class="muted small" style="margin-bottom:6px">Meals on plan ${ticked.length}/${meals.length} · about ${p} g protein</div>
     <div class="grid${meals.length > 4 ? "3" : "2"}" style="gap:6px">${meals.map((m, i) => `<button class="tickitem ${dl.meals && dl.meals[i] ? "on" : ""}" data-act="meal" data-i="${i}" style="padding:8px"><span class="box">${dl.meals && dl.meals[i] ? "✓" : ""}</span><span class="t small">${esc(m.name)}</span></button>`).join("")}</div>
     <div style="margin-top:8px">${tickBtn(dl.protein, "protein", "", `Hit ${n.protein} g protein`)}</div>` : ""}
@@ -1064,6 +1065,118 @@ async function hcAutoImport() {
   if (!meta("hcBackfill", false)) await setMeta("hcBackfill", true);
   if (n) { toast(`Filled ${n} field${n === 1 ? "" : "s"} from Health Connect`); render(true); }
 }
+
+/* ---------- Garmin Connect Personal API ----------
+   Key (device only) -> 24 h bearer token (plain text JWT) -> read-only GETs on personal.connectapi.garmin.com.
+   Requests go through Android (CapacitorHttp), because a web page can't call Garmin directly. */
+const GM_BASE = "https://personal.connectapi.garmin.com", GM_TOKEN = "/personalapitoken-service/personal-api/personal-api-key/token";
+const gmHttp = () => plugin("CapacitorHttp");
+const gmOn = () => !!(meta("gmOn", false) && meta("gmKey", ""));
+function jwtExp(t) { try { const p = JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); return (p.exp || 0) * 1000; } catch (e) { return Date.now() + 20 * 3600e3; } }
+async function gmRaw(method, path, headers, params) {
+  const H = gmHttp(); if (!H) throw new Error("Garmin only works in the installed phone app");
+  const r = await H.request({ url: GM_BASE + path, method, headers, params: params || {}, connectTimeout: 15000, readTimeout: 20000 });
+  return { status: r.status, data: r.data };
+}
+async function gmToken(force) {
+  const c = meta("gmTok", null); if (!force && c && c.t && c.exp - Date.now() > 3600e3) return c.t;
+  const r = await gmRaw("POST", GM_TOKEN, { Authorization: "ApiKey " + meta("gmKey", "") });
+  if (r.status === 401 || r.status === 403) throw new Error("Garmin didn't accept the key. It may have expired or been deleted: create a new one on the Garmin Connect website.");
+  if (r.status === 404) throw new Error("Garmin's token service returned 404. Others have seen this too; try again later.");
+  if (r.status < 200 || r.status > 299) throw new Error("Garmin token request failed (" + r.status + ")");
+  const t = String(typeof r.data === "string" ? r.data : r.data && (r.data.access_token || r.data.token) || "").trim().replace(/^"|"$/g, "");
+  if (t.split(".").length !== 3) throw new Error("Garmin sent back something that isn't a token");
+  await setMeta("gmTok", { t, exp: jwtExp(t) }); return t;
+}
+async function gmGet(path, params) {
+  let t = await gmToken(false), r = await gmRaw("GET", path, { Authorization: "Bearer " + t, Accept: "application/json" }, params);
+  if (r.status === 401) { t = await gmToken(true); r = await gmRaw("GET", path, { Authorization: "Bearer " + t, Accept: "application/json" }, params); }
+  if (r.status === 204) return null;
+  if (r.status < 200 || r.status > 299) throw Object.assign(new Error(path.split("/")[1] + " " + r.status), { status: r.status });
+  let d = r.data; if (typeof d === "string") { try { d = JSON.parse(d); } catch (e) { } } return d;
+}
+// look for the first number under any of the given key names, anywhere in the response
+function gmFind(o, names, depth = 0) {
+  if (!o || typeof o !== "object" || depth > 6) return null;
+  for (const n of names) if (typeof o[n] === "number" && isFinite(o[n])) return o[n];
+  for (const v of Array.isArray(o) ? o : Object.values(o)) { const r = gmFind(v, names, depth + 1); if (r != null) return r; }
+  return null;
+}
+function gmForDate(d, date) { // pick the entry for a calendar date out of a list or {data:[...]}
+  const list = Array.isArray(d) ? d : d && Array.isArray(d.data) ? d.data : d && Array.isArray(d.dailySummaries) ? d.dailySummaries : d ? [d] : [];
+  return list.find(x => x && [x.calendarDate, x.date, x.summaryDate].some(v => String(v || "").slice(0, 10) === date)) || (list.length === 1 ? list[0] : null);
+}
+function gmBbAtWake(e, wakeTs) { // [[timestamp, level], ...] -> level at waking (else the day's high)
+  let arr = null; const walk = (o, dep) => { if (arr || !o || typeof o !== "object" || dep > 5) return; for (const [k, v] of Object.entries(o)) { if (Array.isArray(v) && v.length && Array.isArray(v[0]) && /battery/i.test(k)) { arr = v; return; } walk(v, dep + 1); } }; walk(e, 0);
+  if (arr) { const pts = arr.map(x => [Number(x[0]), Number(x[x.length - 1])]).filter(x => isFinite(x[1]) && x[1] >= 0 && x[1] <= 100); if (pts.length) {
+    if (wakeTs) { const after = pts.filter(x => x[0] >= wakeTs - 15 * 60000).sort((a, z) => a[0] - z[0])[0]; if (after) return after[1]; }
+    return Math.max(...pts.map(x => x[1])); } }
+  return gmFind(e, ["bodyBatteryAtWakeTime", "bodyBatteryHighestValue", "highestBodyBattery", "highest"]);
+}
+async function gmDay(date) { // read one day; returns what was found, never throws for a single missing data set
+  const out = { got: {}, errs: [] }, g = out.got;
+  try { const sl = await gmGet("/sleep-service/sleep/dailySleep", { date }); if (sl && sl.sleepTimeSeconds > 0) {
+    g.sleep = Math.round(sl.sleepTimeSeconds / 360) / 10; const sc = sl.sleepScores && sl.sleepScores.overall && sl.sleepScores.overall.value; if (sc != null) g.sleepScore = sc;
+    g.stages = { deep: Math.round((sl.deepSleepSeconds || 0) / 60), light: Math.round((sl.lightSleepSeconds || 0) / 60), rem: Math.round((sl.remSleepSeconds || 0) / 60), awake: Math.round((sl.awakeSleepSeconds || 0) / 60) };
+    if (sl.avgHeartRate) g.sleepHr = Math.round(sl.avgHeartRate); out.wake = sl.sleepEndTimestampGMT; } } catch (e) { out.errs.push("sleep " + (e.status || e.message)); }
+  try { const ds = gmForDate(await gmGet("/usersummary-service/v2/dailysummaries", { startDate: date, endDate: date }), date); if (ds) {
+    const st = gmFind(ds.movement || ds, ["steps", "totalSteps"]); if (st > 0) g.steps = Math.round(st);
+    const rhr = gmFind(ds, ["restingHeartRate", "restingHeartRateValue", "resting"]); if (rhr > 25 && rhr < 120) g.rhr = Math.round(rhr); } } catch (e) { out.errs.push("daily summary " + (e.status || e.message)); }
+  try { const bb = gmForDate(await gmGet("/wellness-service/wellness/bodyBattery/reports/daily", { startDate: date, endDate: date }), date); if (bb) { const v = gmBbAtWake(bb, out.wake); if (v != null) g.bb = Math.round(v); } } catch (e) { out.errs.push("Body Battery " + (e.status || e.message)); }
+  try { const hv = await gmGet("/hrv-service/hrv/" + date); const v = hv && (gmFind(hv.hrvSummary || hv, ["lastNightAvg", "lastNightAverage", "weeklyAvg"])); if (v > 5 && v < 300) g.hrv = Math.round(v); } catch (e) { if (e.status !== 404) out.errs.push("HRV " + (e.status || e.message)); }
+  return out;
+}
+async function gmImport(date) { // fills empty boxes only; steps take the larger figure, like Health Connect
+  const { got, errs } = await gmDay(date), dl = S.daily.get(date) || {}, empty = v => v == null || v === "", patch = {}; let n = 0;
+  for (const k of ["sleep", "sleepScore", "bb"]) if (got[k] != null && empty(dl[k])) { patch[k] = got[k]; n++; }
+  if (got.steps && (empty(dl.steps) || got.steps > Number(dl.steps))) { patch.steps = got.steps; n++; }
+  const gm = { ...(dl.garmin || {}) }; for (const k of ["hrv", "rhr", "stages", "sleepHr"]) if (got[k] != null) gm[k] = got[k];
+  if (JSON.stringify(gm) !== JSON.stringify(dl.garmin || {})) patch.garmin = gm;
+  if (Object.keys(patch).length) await updDaily(date, d => Object.assign(d, patch));
+  return { n, errs, got };
+}
+let _gmBusy = false;
+async function gmRun(days, quiet) {
+  if (!NATIVE || !gmOn() || _gmBusy) return null; _gmBusy = true; let n = 0, errs = [];
+  try { await gmToken(false); const t = todayIso(); for (let i = days - 1; i >= 0; i--) { const r = await gmImport(addDays(t, -i)); n += r.n; errs = errs.concat(r.errs); }
+    await setMeta("gmErr", errs.length ? [...new Set(errs)].join(", ") : ""); await setMeta("gmLast", Date.now());
+    if (!quiet || n) toast(n ? `Filled ${n} field${n === 1 ? "" : "s"} from Garmin` : "Nothing new from Garmin");
+  } catch (e) { await setMeta("gmErr", e.message || String(e)); if (!quiet) ask("Garmin", [{ type: "info", text: e.message || String(e) }]); }
+  finally { _gmBusy = false; }
+  render(true); return n;
+}
+async function gmAutoImport() {
+  if (!NATIVE || !gmOn() || !meta("gmAuto", true) || !navigator.onLine) return;
+  if (Date.now() - meta("gmLast", 0) < 30 * 60000) return;
+  const first = !meta("gmBackfill", false); await gmRun(first ? 14 : 2, true); if (first) await setMeta("gmBackfill", true);
+}
+function gmShape(o, dep = 0) { // keys and types only, so a response can be shared without its values
+  if (Array.isArray(o)) return o.length ? [gmShape(o[0], dep + 1)] : [];
+  if (o && typeof o === "object") { if (dep > 4) return "{…}"; const r = {}; for (const [k, v] of Object.entries(o)) r[k] = gmShape(v, dep + 1); return r; }
+  return o === null ? "null" : typeof o;
+}
+async function gmTest() {
+  const d = addDays(todayIso(), -1), lines = [], shapes = {};
+  try { await gmToken(true); lines.push("Token: OK"); } catch (e) { return ask("Garmin test", [{ type: "info", text: e.message }]); }
+  for (const [lbl, path, params] of [["Sleep", "/sleep-service/sleep/dailySleep", { date: d }], ["Daily summary", "/usersummary-service/v2/dailysummaries", { startDate: d, endDate: d }], ["Body Battery", "/wellness-service/wellness/bodyBattery/reports/daily", { startDate: d, endDate: d }], ["HRV", "/hrv-service/hrv/" + d]]) {
+    try { const x = await gmGet(path, params); shapes[lbl] = gmShape(x); lines.push(`${lbl}: OK`); } catch (e) { lines.push(`${lbl}: ${e.status ? "error " + e.status : e.message}`); }
+  }
+  const { got } = await gmDay(d);
+  lines.push(`Found for ${fmtShort(d)}: ` + (Object.keys(got).length ? Object.entries(got).filter(([k]) => k !== "stages").map(([k, v]) => `${{ sleep: "sleep", sleepScore: "sleep score", bb: "Body Battery", steps: "steps", hrv: "HRV", rhr: "resting HR", sleepHr: "sleep HR" }[k] || k} ${v}`).join(", ") : "nothing"));
+  const r = await ask("Garmin test", [...lines.map(t => ({ type: "info", text: t })), { type: "info", text: "Copy layout copies the shape of each response (field names only, no values) so it can be checked if a box isn't filling." }], "Copy layout");
+  if (r) { try { await navigator.clipboard.writeText(JSON.stringify(shapes, null, 1)); toast("Layout copied"); } catch (e) { toast("Couldn't copy on this phone"); } }
+}
+function garminCardHtml() {
+  if (!NATIVE) return `<div class="card"><h3>Garmin Connect</h3><p class="small muted">Garmin sync works in the installed phone app only.</p></div>`;
+  if (!gmHttp()) return `<div class="card"><h3>Garmin Connect</h3><p class="small muted">This build can't make Garmin requests. Update the app.</p></div>`;
+  const k = meta("gmKey", ""), last = meta("gmLast", 0), err = meta("gmErr", ""), tok = meta("gmTok", null);
+  if (!k) return `<div class="card"><h3>Garmin Connect</h3><p class="small muted">Reads your sleep, sleep score, Body Battery, steps, HRV and resting heart rate straight from Garmin, with your own Personal API key. Create one on the Garmin Connect website: Settings, Personal API Key, Create Key. It's kept on this phone only, never in backups or sync.</p>
+    <label class="f"><span>Personal API key</span><input id="gm-key" type="password" autocomplete="off" spellcheck="false" placeholder="GCDC_…"></label><div class="btnrow"><button class="primary" data-act="gm-save">Save and test</button></div></div>`;
+  return `<div class="card"><h3>Garmin Connect</h3><div class="chips"><span class="chip ${err ? "warn" : "good"}">${err ? "Check" : "Connected"}</span>${tok && tok.exp ? `<span class="chip">token until ${new Date(tok.exp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>` : ""}</div>
+    <p class="small muted">${last ? "Last read " + new Date(last).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + "." : "Not read yet."} Fills empty boxes only; steps take the larger figure.${err ? `<br><b>Last problem:</b> ${esc(err)}` : ""}</p>
+    ${tickBtn(meta("gmAuto", true), "gm-auto", "", "Read the last two days when the app opens")}
+    <div class="btnrow"><button data-act="gm-now">Read last 2 days</button><button data-act="gm-14">Last 14 days</button><button data-act="gm-test">Test</button><button class="danger" data-act="gm-forget">Remove key</button></div></div>`;
+}
 const PHOTO_CACHE = "trainlog-photos";
 const hasCacheApi = () => typeof caches !== "undefined" && TARGET === "pwa";
 const _blobUrls = new Map();
@@ -1249,7 +1362,7 @@ function viewMore() {
   const preview = TARGET === "artifact" ? `<div class="card"><h3>Preview build</h3><p class="small">This is the development copy that runs inside Claude. ${MEMORY_ONLY ? "Storage is blocked here, so data lasts until you close it." : "Data entered here stays in this browser only, is separate from the app on your phone, and can be cleared."} Use it to try changes, not to keep your real logs.</p>
     <div class="btnrow"><button data-act="demo">Load demo data</button><button class="danger" data-act="wipe">Reset preview</button></div></div>` : "";
   const days = lb ? diffDays(todayIso(), lb.slice(0, 10)) : null;
-  return preview + `<div class="card"><h3>Supplements</h3><p class="muted small">${suppPlan() ? (() => { const d = todayIso(), tk = (S.daily.get(d) || {}).supps || {}, due = suppPlan().groups.filter(g => g.items.some(it => suppDue(it, d))); return due.length ? `Today: ${due.filter(g => tk[g.id]).length} of ${due.length} groups taken.` : "Nothing due today."; })() : "Doses, timings, shop links and a daily tick list."}</p><a class="btn primary" href="#/supps">Open supplements</a></div><div class="card"><h3>Training methods</h3><p class="muted small">Warm-up rule, the 9 day split, top and back-off sets, and the intensity techniques you may use.</p><a class="btn primary" href="#/methods">Open training methods</a></div>${hasCacheApi() ? `<div class="card"><h3>Exercise photos offline</h3><p class="muted small">The How to photos for this block's exercises are saved on the phone, so they work with no signal. New exercises are saved automatically when you're online.</p><p class="small" id="photo-status">Checking…</p><button data-act="photos-save">Save photos now</button></div>` : ""}${healthCardHtml()}<div class="card"><h3>Light weeks</h3><p class="muted small">Ease off for a few weeks after a niggle. Prompts suggest reduced weights and charts mark the period.${lightAny(todayIso()) ? ' <span class="chip light">On now</span>' : ""}</p><a class="btn" href="#/light">Set light weeks</a></div><div class="card"><h3>Exercise catalogue</h3><p class="muted small">Over 800 exercises with instructions and photos. Search by muscle or equipment.</p><a class="btn primary" href="#/catalog">Browse exercises</a></div><div class="card"><h3>Training blocks</h3><p class="muted small">Add future blocks, clone this one forward, or edit exercises and meals.</p><a class="btn primary" href="#/blocks">Manage blocks</a></div>
+  return preview + `<div class="card"><h3>Supplements</h3><p class="muted small">${suppPlan() ? (() => { const d = todayIso(), tk = (S.daily.get(d) || {}).supps || {}, due = suppPlan().groups.filter(g => g.items.some(it => suppDue(it, d))); return due.length ? `Today: ${due.filter(g => tk[g.id]).length} of ${due.length} groups taken.` : "Nothing due today."; })() : "Doses, timings, shop links and a daily tick list."}</p><a class="btn primary" href="#/supps">Open supplements</a></div><div class="card"><h3>Training methods</h3><p class="muted small">Warm-up rule, the 9 day split, top and back-off sets, and the intensity techniques you may use.</p><a class="btn primary" href="#/methods">Open training methods</a></div>${hasCacheApi() ? `<div class="card"><h3>Exercise photos offline</h3><p class="muted small">The How to photos for this block's exercises are saved on the phone, so they work with no signal. New exercises are saved automatically when you're online.</p><p class="small" id="photo-status">Checking…</p><button data-act="photos-save">Save photos now</button></div>` : ""}${garminCardHtml()}${healthCardHtml()}<div class="card"><h3>Light weeks</h3><p class="muted small">Ease off for a few weeks after a niggle. Prompts suggest reduced weights and charts mark the period.${lightAny(todayIso()) ? ' <span class="chip light">On now</span>' : ""}</p><a class="btn" href="#/light">Set light weeks</a></div><div class="card"><h3>Exercise catalogue</h3><p class="muted small">Over 800 exercises with instructions and photos. Search by muscle or equipment.</p><a class="btn primary" href="#/catalog">Browse exercises</a></div><div class="card"><h3>Training blocks</h3><p class="muted small">Add future blocks, clone this one forward, or edit exercises and meals.</p><a class="btn primary" href="#/blocks">Manage blocks</a></div>
   <div class="card"><h3>History</h3><p class="muted small">Every logged session. Open to edit, or delete a day's log.</p><div class="btnrow" style="margin-top:0"><a class="btn" href="#/history">Open history</a><a class="btn" href="#/import">Import from CSV or photo</a></div></div>
   ${canSync() ? `<div class="card"><h3>Sync with GitHub</h3>${syncCfg() ? `<div class="chips"><span class="chip ${meta("syncErr", null) && !/^Offline/.test(meta("syncErr", "")) ? "bad" : "good"}">${meta("syncErr", null) ? (/^Offline/.test(meta("syncErr", "")) ? "Offline" : "Sync problem") : "Synced " + esc(agoText(meta("syncLast")))}</span></div>` : `<p class="muted small">Share your logs between devices through a private GitHub repo.</p>`}<a class="btn ${syncCfg() ? "" : "primary"}" href="#/sync">${syncCfg() ? "Sync settings" : "Set up sync"}</a></div>` : ""}
   <div class="card"><h3>Backup</h3><p class="small ${days == null || days > 7 ? "" : "muted"}">${lb ? `Last backup ${days === 0 ? "today" : days + " days ago"}.` : "No backup yet."} ${syncCfg() ? "Sync keeps a copy on GitHub, but a monthly backup file is still a good idea." : "Data lives on this device only, so back up weekly."}</p>
@@ -1922,7 +2035,7 @@ function safeRender() { const a = document.activeElement; if (a && a.closest && 
 document.addEventListener("focusout", () => setTimeout(() => { if (SY.pendingRender) { const a = document.activeElement; if (!(a && a.closest && a.closest("#view") && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) { SY.pendingRender = false; render(true); } } }, 300));
 function updateSyncBadge() { const a = $('#nav a[data-tab="more"]'); if (a) a.classList.toggle("alert", !!(syncCfg() && meta("syncErr", null) && !/^Offline/.test(meta("syncErr", "")))); }
 function agoText(iso) { if (!iso) return "never"; const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " days ago"; }
-function onResume() { setTimeout(hcAutoImport, 1500); if (hasCacheApi() && navigator.onLine && meta("photoSync", "") !== todayIso()) setTimeout(() => savePhotos(true), 4000); if (syncCfg() && (!meta("syncLast") || Date.now() - Date.parse(meta("syncLast")) > 60000)) syncNow({ quiet: true }); if (timer && Date.now() >= timer.end) timer.fired = true; }
+function onResume() { setTimeout(hcAutoImport, 1500); setTimeout(gmAutoImport, 2500); if (hasCacheApi() && navigator.onLine && meta("photoSync", "") !== todayIso()) setTimeout(() => savePhotos(true), 4000); if (syncCfg() && (!meta("syncLast") || Date.now() - Date.parse(meta("syncLast")) > 60000)) syncNow({ quiet: true }); if (timer && Date.now() >= timer.end) timer.fired = true; }
 function onPause() { if (SY.dirty) syncNow({ quiet: true }); }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") onResume(); else onPause(); });
 window.addEventListener("online", () => { if (syncCfg()) syncNow({ quiet: true }); });
@@ -2200,6 +2313,17 @@ document.addEventListener("click", async e => {
       render(true); break;
     }
     case "photos-save": toast("Saving photos…"); await savePhotos(false); break;
+    case "gm-save": { const k = ($("#gm-key").value || "").trim().replace(/^\[|\]$/g, "");
+      if (k.length < 20 || /\s/.test(k)) return toast("That doesn't look like a Garmin Personal API key");
+      await setMeta("gmKey", k); await setMeta("gmTok", null); await setMeta("gmOn", true); await setMeta("gmErr", "");
+      try { await gmToken(true); toast("Garmin connected"); await gmRun(14, true); await setMeta("gmBackfill", true); } catch (e) { await setMeta("gmErr", e.message); ask("Garmin", [{ type: "info", text: e.message }]); }
+      render(true); break; }
+    case "gm-auto": await setMeta("gmAuto", !meta("gmAuto", true)); render(true); break;
+    case "gm-now": await gmRun(2, false); break;
+    case "gm-14": await gmRun(14, false); break;
+    case "gm-test": await gmTest(); render(true); break;
+    case "gm-import": { if (_gmBusy) return; _gmBusy = true; try { const r = await gmImport(date); toast(r.n ? `Filled ${r.n} field${r.n === 1 ? "" : "s"} from Garmin` : r.errs.length ? "Garmin: " + r.errs.join(", ") : "Nothing new from Garmin"); } catch (e) { ask("Garmin", [{ type: "info", text: e.message || String(e) }]); } finally { _gmBusy = false; } render(true); break; }
+    case "gm-forget": if (await confirmAsk("Remove the Garmin key from this phone? Data already filled in stays.")) { for (const k of ["gmKey", "gmTok", "gmErr", "gmLast", "gmBackfill"]) await setMeta(k, k === "gmKey" ? "" : null); await setMeta("gmOn", false); render(true); } break;
     case "hc-connect": await hcConnect(); render(true); break;
     case "hc-auto": await setMeta("hcAuto", !meta("hcAuto", true)); render(true); break;
     case "hc-import": { const n = await hcImport(date, false); render(true); if (n != null) toast(n ? `Filled ${n} field${n === 1 ? "" : "s"} from Health Connect` : "Nothing new to fill from Health Connect"); break; }
@@ -2843,7 +2967,7 @@ window.addEventListener("hashchange", () => { if (TARGET === "pwa") render(false
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
     render();
     loadCat().then(() => { if (hasCacheApi() && navigator.onLine && meta("photoSync", "") !== todayIso()) setTimeout(() => savePhotos(true), 4000); }).catch(() => { });
-    setTimeout(hcAutoImport, 2000);
+    setTimeout(hcAutoImport, 2000); setTimeout(gmAutoImport, 3000);
     if (meta("ckRemind", false)) setTimeout(scheduleCheckinReminder, 2500);
     updateSyncBadge();
     if (syncCfg()) setTimeout(() => syncNow({ quiet: true }), 800);
