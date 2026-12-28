@@ -271,7 +271,7 @@ function tx(store, mode, fn) {
 }
 let _idx = null;
 const SYNC_STORES = ["blocks", "sets", "sessions", "daily", "checkins", "exnotes"];
-const LOCAL_META = ["syncCfg", "syncLast", "syncErr", "tomb", "lastBackup", "exactAsked", "aiKey", "hcOn", "hcAuto", "hcLast", "photoSync", "hcBackfill", "ckRemind", "gmKey", "gmTok", "gmOn", "gmAuto", "gmLast", "gmErr", "gmBackfill"]; // never leave this device
+const LOCAL_META = ["syncCfg", "syncLast", "syncErr", "tomb", "lastBackup", "exactAsked", "aiKey", "hcOn", "hcAuto", "hcLast", "photoSync", "hcBackfill", "ckRemind", "gmKey", "gmTok", "gmOn", "gmAuto", "gmLast", "gmErr", "gmBackfill", "gmWait"]; // never leave this device
 async function save(store, obj, opts = {}) {
   if (SYNC_STORES.includes(store) && !opts.keepU) { obj.u = Date.now(); markDirty(); }
   S[store].set(obj[STORES[store]], obj); if (store === "sets") _idx = null; if (store === "daily") _bwW = null; await tx(store, "readwrite", s => s.put(obj));
@@ -1076,10 +1076,17 @@ function jwtExp(t) { try { const p = JSON.parse(atob(t.split(".")[1].replace(/-/
 async function gmRaw(method, path, headers, params) {
   const H = gmHttp(); if (!H) throw new Error("Garmin only works in the installed phone app");
   const r = await H.request({ url: GM_BASE + path, method, headers, params: params || {}, connectTimeout: 15000, readTimeout: 20000 });
+  if (r.status === 429) { // Garmin is rate limiting: wait before asking again (Retry-After if given, else 20 minutes)
+    const h = r.headers || {}, ra = Number(h["Retry-After"] || h["retry-after"]) || 0, until = Date.now() + Math.min(Math.max(ra * 1000, 20 * 60000), 6 * 3600e3);
+    await setMeta("gmWait", until); throw Object.assign(new Error(gmWaitMsg(until)), { status: 429 });
+  }
   return { status: r.status, data: r.data };
 }
+const gmWaitMsg = until => `Garmin says too many requests (429). The app will wait until ${new Date(until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} before trying again. Nothing is wrong with your key.`;
+function gmWaiting() { const w = meta("gmWait", 0); return w && w > Date.now() ? w : 0; }
 async function gmToken(force) {
   const c = meta("gmTok", null); if (!force && c && c.t && c.exp - Date.now() > 3600e3) return c.t;
+  const w = gmWaiting(); if (w) throw Object.assign(new Error(gmWaitMsg(w)), { status: 429 });
   const r = await gmRaw("POST", GM_TOKEN, { Authorization: "ApiKey " + meta("gmKey", "") });
   if (r.status === 401 || r.status === 403) throw new Error("Garmin didn't accept the key. It may have expired or been deleted: create a new one on the Garmin Connect website.");
   if (r.status === 404) throw new Error("Garmin's token service returned 404. Others have seen this too; try again later.");
@@ -1089,6 +1096,7 @@ async function gmToken(force) {
   await setMeta("gmTok", { t, exp: jwtExp(t) }); return t;
 }
 async function gmGet(path, params) {
+  const w = gmWaiting(); if (w) throw Object.assign(new Error(gmWaitMsg(w)), { status: 429 });
   let t = await gmToken(false), r = await gmRaw("GET", path, { Authorization: "Bearer " + t, Accept: "application/json" }, params);
   if (r.status === 401) { t = await gmToken(true); r = await gmRaw("GET", path, { Authorization: "Bearer " + t, Accept: "application/json" }, params); }
   if (r.status === 204) return null;
@@ -1113,17 +1121,17 @@ function gmBbAtWake(e, wakeTs) { // [[timestamp, level], ...] -> level at waking
     return Math.max(...pts.map(x => x[1])); } }
   return gmFind(e, ["bodyBatteryAtWakeTime", "bodyBatteryHighestValue", "highestBodyBattery", "highest"]);
 }
-async function gmDay(date) { // read one day; returns what was found, never throws for a single missing data set
-  const out = { got: {}, errs: [] }, g = out.got;
+async function gmDay(date) { // read one day; returns what was found, never throws for a single missing data set (but stops on 429)
+  const out = { got: {}, errs: [] }, g = out.got, stop = e => { if (e.status === 429) throw e; };
   try { const sl = await gmGet("/sleep-service/sleep/dailySleep", { date }); if (sl && sl.sleepTimeSeconds > 0) {
     g.sleep = Math.round(sl.sleepTimeSeconds / 360) / 10; const sc = sl.sleepScores && sl.sleepScores.overall && sl.sleepScores.overall.value; if (sc != null) g.sleepScore = sc;
     g.stages = { deep: Math.round((sl.deepSleepSeconds || 0) / 60), light: Math.round((sl.lightSleepSeconds || 0) / 60), rem: Math.round((sl.remSleepSeconds || 0) / 60), awake: Math.round((sl.awakeSleepSeconds || 0) / 60) };
-    if (sl.avgHeartRate) g.sleepHr = Math.round(sl.avgHeartRate); out.wake = sl.sleepEndTimestampGMT; } } catch (e) { out.errs.push("sleep " + (e.status || e.message)); }
+    if (sl.avgHeartRate) g.sleepHr = Math.round(sl.avgHeartRate); out.wake = sl.sleepEndTimestampGMT; } } catch (e) { stop(e); out.errs.push("sleep " + (e.status || e.message)); }
   try { const ds = gmForDate(await gmGet("/usersummary-service/v2/dailysummaries", { startDate: date, endDate: date }), date); if (ds) {
     const st = gmFind(ds.movement || ds, ["steps", "totalSteps"]); if (st > 0) g.steps = Math.round(st);
-    const rhr = gmFind(ds, ["restingHeartRate", "restingHeartRateValue", "resting"]); if (rhr > 25 && rhr < 120) g.rhr = Math.round(rhr); } } catch (e) { out.errs.push("daily summary " + (e.status || e.message)); }
-  try { const bb = gmForDate(await gmGet("/wellness-service/wellness/bodyBattery/reports/daily", { startDate: date, endDate: date }), date); if (bb) { const v = gmBbAtWake(bb, out.wake); if (v != null) g.bb = Math.round(v); } } catch (e) { out.errs.push("Body Battery " + (e.status || e.message)); }
-  try { const hv = await gmGet("/hrv-service/hrv/" + date); const v = hv && (gmFind(hv.hrvSummary || hv, ["lastNightAvg", "lastNightAverage", "weeklyAvg"])); if (v > 5 && v < 300) g.hrv = Math.round(v); } catch (e) { if (e.status !== 404) out.errs.push("HRV " + (e.status || e.message)); }
+    const rhr = gmFind(ds, ["restingHeartRate", "restingHeartRateValue", "resting"]); if (rhr > 25 && rhr < 120) g.rhr = Math.round(rhr); } } catch (e) { stop(e); out.errs.push("daily summary " + (e.status || e.message)); }
+  try { const bb = gmForDate(await gmGet("/wellness-service/wellness/bodyBattery/reports/daily", { startDate: date, endDate: date }), date); if (bb) { const v = gmBbAtWake(bb, out.wake); if (v != null) g.bb = Math.round(v); } } catch (e) { stop(e); out.errs.push("Body Battery " + (e.status || e.message)); }
+  try { const hv = await gmGet("/hrv-service/hrv/" + date); const v = hv && (gmFind(hv.hrvSummary || hv, ["lastNightAvg", "lastNightAverage", "weeklyAvg"])); if (v > 5 && v < 300) g.hrv = Math.round(v); } catch (e) { stop(e); if (e.status !== 404) out.errs.push("HRV " + (e.status || e.message)); }
   return out;
 }
 async function gmImport(date) { // fills empty boxes only; steps take the larger figure, like Health Connect
@@ -1138,15 +1146,15 @@ async function gmImport(date) { // fills empty boxes only; steps take the larger
 let _gmBusy = false;
 async function gmRun(days, quiet) {
   if (!NATIVE || !gmOn() || _gmBusy) return null; _gmBusy = true; let n = 0, errs = [];
-  try { await gmToken(false); const t = todayIso(); for (let i = days - 1; i >= 0; i--) { const r = await gmImport(addDays(t, -i)); n += r.n; errs = errs.concat(r.errs); }
+  try { await gmToken(false); const t = todayIso(); for (let i = days - 1; i >= 0; i--) { const r = await gmImport(addDays(t, -i)); n += r.n; errs = errs.concat(r.errs); if (i) await new Promise(z => setTimeout(z, 700)); }
     await setMeta("gmErr", errs.length ? [...new Set(errs)].join(", ") : ""); await setMeta("gmLast", Date.now());
     if (!quiet || n) toast(n ? `Filled ${n} field${n === 1 ? "" : "s"} from Garmin` : "Nothing new from Garmin");
-  } catch (e) { await setMeta("gmErr", e.message || String(e)); if (!quiet) ask("Garmin", [{ type: "info", text: e.message || String(e) }]); }
+  } catch (e) { await setMeta("gmErr", e.message || String(e)); if (n) await setMeta("gmLast", Date.now()); if (n) toast(`Filled ${n} field${n === 1 ? "" : "s"} from Garmin before it paused`); if (!quiet) ask("Garmin", [{ type: "info", text: e.message || String(e) }]); }
   finally { _gmBusy = false; }
   render(true); return n;
 }
 async function gmAutoImport() {
-  if (!NATIVE || !gmOn() || !meta("gmAuto", true) || !navigator.onLine) return;
+  if (!NATIVE || !gmOn() || !meta("gmAuto", true) || !navigator.onLine || gmWaiting()) return;
   if (Date.now() - meta("gmLast", 0) < 30 * 60000) return;
   const first = !meta("gmBackfill", false); await gmRun(first ? 14 : 2, true); if (first) await setMeta("gmBackfill", true);
 }
@@ -1157,11 +1165,11 @@ function gmShape(o, dep = 0) { // keys and types only, so a response can be shar
 }
 async function gmTest() {
   const d = addDays(todayIso(), -1), lines = [], shapes = {};
-  try { await gmToken(true); lines.push("Token: OK"); } catch (e) { return ask("Garmin test", [{ type: "info", text: e.message }]); }
+  try { await gmToken(false); lines.push("Token: OK"); } catch (e) { return ask("Garmin test", [{ type: "info", text: e.message }]); }
   for (const [lbl, path, params] of [["Sleep", "/sleep-service/sleep/dailySleep", { date: d }], ["Daily summary", "/usersummary-service/v2/dailysummaries", { startDate: d, endDate: d }], ["Body Battery", "/wellness-service/wellness/bodyBattery/reports/daily", { startDate: d, endDate: d }], ["HRV", "/hrv-service/hrv/" + d]]) {
-    try { const x = await gmGet(path, params); shapes[lbl] = gmShape(x); lines.push(`${lbl}: OK`); } catch (e) { lines.push(`${lbl}: ${e.status ? "error " + e.status : e.message}`); }
+    try { const x = await gmGet(path, params); shapes[lbl] = gmShape(x); lines.push(`${lbl}: OK`); } catch (e) { if (e.status === 429) return ask("Garmin test", [...lines.map(t => ({ type: "info", text: t })), { type: "info", text: e.message }]); lines.push(`${lbl}: ${e.status ? "error " + e.status : e.message}`); }
   }
-  const { got } = await gmDay(d);
+  let got = {}; try { got = (await gmDay(d)).got; } catch (e) { lines.push(e.message); }
   lines.push(`Found for ${fmtShort(d)}: ` + (Object.keys(got).length ? Object.entries(got).filter(([k]) => k !== "stages").map(([k, v]) => `${{ sleep: "sleep", sleepScore: "sleep score", bb: "Body Battery", steps: "steps", hrv: "HRV", rhr: "resting HR", sleepHr: "sleep HR" }[k] || k} ${v}`).join(", ") : "nothing"));
   const r = await ask("Garmin test", [...lines.map(t => ({ type: "info", text: t })), { type: "info", text: "Copy layout copies the shape of each response (field names only, no values) so it can be checked if a box isn't filling." }], "Copy layout");
   if (r) { try { await navigator.clipboard.writeText(JSON.stringify(shapes, null, 1)); toast("Layout copied"); } catch (e) { toast("Couldn't copy on this phone"); } }
@@ -1172,7 +1180,7 @@ function garminCardHtml() {
   const k = meta("gmKey", ""), last = meta("gmLast", 0), err = meta("gmErr", ""), tok = meta("gmTok", null);
   if (!k) return `<div class="card"><h3>Garmin Connect</h3><p class="small muted">Reads your sleep, sleep score, Body Battery, steps, HRV and resting heart rate straight from Garmin, with your own Personal API key. Create one on the Garmin Connect website: Settings, Personal API Key, Create Key. It's kept on this phone only, never in backups or sync.</p>
     <label class="f"><span>Personal API key</span><input id="gm-key" type="password" autocomplete="off" spellcheck="false" placeholder="GCDC_…"></label><div class="btnrow"><button class="primary" data-act="gm-save">Save and test</button></div></div>`;
-  return `<div class="card"><h3>Garmin Connect</h3><div class="chips"><span class="chip ${err ? "warn" : "good"}">${err ? "Check" : "Connected"}</span>${tok && tok.exp ? `<span class="chip">token until ${new Date(tok.exp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>` : ""}</div>
+  return `<div class="card"><h3>Garmin Connect</h3><div class="chips"><span class="chip ${err || gmWaiting() ? "warn" : "good"}">${gmWaiting() ? "Paused until " + new Date(gmWaiting()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : err ? "Check" : "Connected"}</span>${tok && tok.exp ? `<span class="chip">token until ${new Date(tok.exp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>` : ""}</div>
     <p class="small muted">${last ? "Last read " + new Date(last).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + "." : "Not read yet."} Fills empty boxes only; steps take the larger figure.${err ? `<br><b>Last problem:</b> ${esc(err)}` : ""}</p>
     ${tickBtn(meta("gmAuto", true), "gm-auto", "", "Read the last two days when the app opens")}
     <div class="btnrow"><button data-act="gm-now">Read last 2 days</button><button data-act="gm-14">Last 14 days</button><button data-act="gm-test">Test</button><button class="danger" data-act="gm-forget">Remove key</button></div></div>`;
@@ -2315,15 +2323,15 @@ document.addEventListener("click", async e => {
     case "photos-save": toast("Saving photos…"); await savePhotos(false); break;
     case "gm-save": { const k = ($("#gm-key").value || "").trim().replace(/^\[|\]$/g, "");
       if (k.length < 20 || /\s/.test(k)) return toast("That doesn't look like a Garmin Personal API key");
-      await setMeta("gmKey", k); await setMeta("gmTok", null); await setMeta("gmOn", true); await setMeta("gmErr", "");
-      try { await gmToken(true); toast("Garmin connected"); await gmRun(14, true); await setMeta("gmBackfill", true); } catch (e) { await setMeta("gmErr", e.message); ask("Garmin", [{ type: "info", text: e.message }]); }
+      const same = k === meta("gmKey", ""); await setMeta("gmKey", k); if (!same) await setMeta("gmTok", null); await setMeta("gmOn", true); await setMeta("gmErr", "");
+      try { await gmToken(false); toast("Garmin connected. Reading the last 14 days…"); render(true); await gmRun(14, true); await setMeta("gmBackfill", true); } catch (e) { await setMeta("gmErr", e.message); ask("Garmin", [{ type: "info", text: e.message }]); }
       render(true); break; }
     case "gm-auto": await setMeta("gmAuto", !meta("gmAuto", true)); render(true); break;
     case "gm-now": await gmRun(2, false); break;
     case "gm-14": await gmRun(14, false); break;
     case "gm-test": await gmTest(); render(true); break;
     case "gm-import": { if (_gmBusy) return; _gmBusy = true; try { const r = await gmImport(date); toast(r.n ? `Filled ${r.n} field${r.n === 1 ? "" : "s"} from Garmin` : r.errs.length ? "Garmin: " + r.errs.join(", ") : "Nothing new from Garmin"); } catch (e) { ask("Garmin", [{ type: "info", text: e.message || String(e) }]); } finally { _gmBusy = false; } render(true); break; }
-    case "gm-forget": if (await confirmAsk("Remove the Garmin key from this phone? Data already filled in stays.")) { for (const k of ["gmKey", "gmTok", "gmErr", "gmLast", "gmBackfill"]) await setMeta(k, k === "gmKey" ? "" : null); await setMeta("gmOn", false); render(true); } break;
+    case "gm-forget": if (await confirmAsk("Remove the Garmin key from this phone? Data already filled in stays.")) { for (const k of ["gmKey", "gmTok", "gmErr", "gmLast", "gmBackfill", "gmWait"]) await setMeta(k, k === "gmKey" ? "" : null); await setMeta("gmOn", false); render(true); } break;
     case "hc-connect": await hcConnect(); render(true); break;
     case "hc-auto": await setMeta("hcAuto", !meta("hcAuto", true)); render(true); break;
     case "hc-import": { const n = await hcImport(date, false); render(true); if (n != null) toast(n ? `Filled ${n} field${n === 1 ? "" : "s"} from Health Connect` : "Nothing new to fill from Health Connect"); break; }
