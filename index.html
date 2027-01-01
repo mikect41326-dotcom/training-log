@@ -200,6 +200,7 @@ a.demo{font-size:12px;font-weight:500;margin-left:6px;color:var(--series-1);text
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .suppit{display:flex;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line,rgba(127,127,127,.2))}.suppit:first-of-type{border-top:0}.suppedit{border-top:1px solid var(--line,rgba(127,127,127,.25));padding-top:8px;margin-top:8px}.suppedit input{margin-bottom:6px}
 .xnotes{margin:8px 0 2px}.xnotes .exnote{margin:4px 0}.xnadd{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:4px}.xnlast{margin:4px 2px}
+.volrow{border-top:1px solid var(--line,rgba(127,127,127,.2));padding:6px 0}.volrow summary{display:flex;gap:8px;align-items:center;flex-wrap:wrap;cursor:pointer}.volrow .vm{flex:1;min-width:0}.volrow table{margin:6px 0 2px;width:100%}
 </style>
 </head>
 <body>
@@ -558,7 +559,7 @@ const MEAS = [
   ["bf", "Body fat %", "Optional. Same scales or calipers each time, or leave blank"]
 ];
 const mUnit = k => k === "bf" ? "%" : "cm";
-function ckDateOf(ck) { if (ck.date) return ck.date; const [bid, wi, slot] = String(ck.id).split("|"); const b = S.blocks.get(bid); if (!b) return null; const m = /^mid(\d)$/.exec(slot || ""); return m ? ckSlotDate(b, Number(wi), Number(m[1])) : ckDate(b, Number(wi)); }
+function ckDateOf(ck) { if (ck.date) return ck.date; const [bid, wi, slot] = String(ck.id).split("|"); const b = S.blocks.get(bid); if (!b) return null; if (slot === "base") return addDays(b.startDate, -1); const m = /^mid(\d)$/.exec(slot || ""); return m ? ckSlotDate(b, Number(wi), Number(m[1])) : ckDate(b, Number(wi)); }
 function mVal(ck, k) { if (!ck) return null; if (ck.m && ck.m[k] > 0) return ck.m[k]; if (k === "waist" && ck.waist > 0) return ck.waist; return null; }
 function measSeries(k) { return [...S.checkins.values()].map(c => ({ x: ckDateOf(c), y: mVal(c, k) })).filter(p => p.x && p.y != null).sort((a, z) => a.x.localeCompare(z.x)); }
 function prevMeas(k, before) { const a = measSeries(k).filter(p => p.x < before); return a.length ? a[a.length - 1] : null; }
@@ -653,6 +654,10 @@ function tickBtn(on, act, attrs, title, sub) {
 function viewDay(date) {
   const c = ctxFor(date), dl = S.daily.get(date) || { date };
   let h = dateNav(date, "day");
+  const nextB = [...S.blocks.values()].find(x => x.startDate === addDays(date, 1));
+  if (!c && nextB) { const ck = S.checkins.get(`${nextB.id}|0|base`), doneCk = ck && MEAS.some(([k]) => mVal(ck, k) != null);
+    h += `<div class="card"><h3>${esc(nextB.name)} starts tomorrow</h3><p class="muted small">Take your baseline check-in today so week 1 has something to compare against.</p><a class="btn ${doneCk ? "" : "primary"}" style="width:100%;text-align:center" href="#/checkin/${esc(nextB.id)}/0/base">${doneCk ? "Baseline check-in done ✓, open it" : "Baseline check-in: weigh in, measure, photos"}</a></div>`;
+    return h + dailyCard(date, dl, null); }
   if (!c) {
     h += `<div class="card"><h3>No block covers this date</h3><p class="muted">Clone your current block forward or import a new one.</p><a class="btn primary" href="#/blocks">Manage blocks</a></div>`;
     return h + dailyCard(date, dl, null);
@@ -873,7 +878,7 @@ function viewPlan() {
     <div class="chips"><span class="chip">RIR ${esc(w.rir)}</span><span class="chip">Drop sets ${w.dropSets ? "yes" : "no"}</span>${w.note ? `<span class="chip">${esc(w.note)}</span>` : ""}</div>
     <div class="weekdays">${ds.map(d => { const c = ctxFor(d), st = c && c.block.id === b.id ? sessionStatus(d, c) : "rest"; const sym = { done: "✓", part: "◐", missed: "✗", todo: "", rest: "·" }[st];
       return `<a class="wd ${st === "rest" ? "rest" : ""} ${st === "done" ? "done" : ""} ${st === "part" ? "part" : ""} ${d === today ? "today" : ""}" href="#/day/${d}"><b>${DOW[parse(d).getDay()]}</b>${parse(d).getDate()}<span class="s">${sym}</span></a>`; }).join("")}</div>
-    <div class="btnrow">${ckMid(b).map(dw => `<a class="btn" href="#/checkin/${esc(b.id)}/${wi}/mid${dw}">Check-in, ${DOW[dw % 7]} ${fmtShort(ckSlotDate(b, wi, dw))}</a>`).join("")}<a class="btn" href="#/checkin/${esc(b.id)}/${wi}">Check-in, ${DOW[parse(ckDate(b, wi)).getDay()]} ${fmtShort(ckDate(b, wi))}</a></div></div>`;
+    <div class="btnrow">${wi === 0 ? `<a class="btn" href="#/checkin/${esc(b.id)}/0/base">Baseline, ${DOW[parse(addDays(b.startDate, -1)).getDay()]} ${fmtShort(addDays(b.startDate, -1))}</a>` : ""}${ckMid(b).map(dw => `<a class="btn" href="#/checkin/${esc(b.id)}/${wi}/mid${dw}">Check-in, ${DOW[dw % 7]} ${fmtShort(ckSlotDate(b, wi, dw))}</a>`).join("")}<a class="btn" href="#/checkin/${esc(b.id)}/${wi}">Check-in, ${DOW[parse(ckDate(b, wi)).getDay()]} ${fmtShort(ckDate(b, wi))}</a></div></div>`;
   });
   { const today = todayIso(), ref = today >= b.startDate && today <= blockEnd(b) ? today : b.startDate, mon = addDays(ref, -((parse(ref).getDay() + 6) % 7));
     const rows = [1, 2, 3, 4, 5, 6, 7].map(dw => { const d = addDays(mon, dw - 1), c = ctxFor(d); if (!c || c.block.id !== b.id || c.day.type !== "weights") return "";
@@ -881,8 +886,23 @@ function viewPlan() {
       return `<div style="margin-top:8px"><b>${DOW[dw % 7]}</b> <span class="muted small">${esc(c.day.pm || "")}</span><ul class="plain" style="margin:4px 0 0">${items}</ul></div>`; }).join("");
     if (rows) h += `<details class="card"><summary>Exercise demos</summary><div class="muted small">Animations ${esc(VID.credit)}, linked from the <a href="${esc(VID.src)}" target="_blank" rel="noopener">exercises-dataset</a> on GitHub. Each opens in your browser.</div>${rows}</details>`; }
   h += `<details class="card"><summary>Rules</summary><ul class="plain">${(b.rules || []).map(r => `<li style="margin-bottom:6px">${esc(r)}</li>`).join("")}</ul></details>`;
-  h += `<details class="card"><summary>Weekly working sets per muscle</summary><table>${Object.entries(b.volumeTargets || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${v}</td></tr>`).join("")}</table></details>`;
+  h += volumeBreakdownHtml(b);
   return h;
+}
+function volumeBreakdownHtml(b) {
+  // planned working sets per muscle for one block week, with the exercises behind each number
+  const today = todayIso(), wi = today >= b.startDate && today <= blockEnd(b) ? Math.floor(diffDays(today, b.startDate) / 7) : 0;
+  const per = {}, add = (m, row) => { if (!m) return; (per[m] = per[m] || []).push(row); };
+  for (const d of weekDates(b, wi)) { const c = ctxFor(d); if (!c || c.block.id !== b.id || c.day.type !== "weights") continue;
+    for (const ex of dayExercises(d, c)) { const row = { day: DOW[parse(d).getDay()], name: ex.parts ? `${ex.name} (${ex.parts.join(", ")})` : ex.name, sets: Number(ex.sets) || 0, group: ex.group || "" };
+      add(ex.muscle, row); if (ex.muscle2 && ex.muscle2 !== ex.muscle) add(ex.muscle2, { ...row, also: true }); } }
+  const logged = wi >= 0 && today >= b.startDate && today <= blockEnd(b) ? volumeFor(b, wi) : null, tg = b.volumeTargets || {};
+  const muscles = [...Object.keys(tg), ...Object.keys(per).filter(m => !(m in tg)).sort()];
+  const rows = muscles.map(m => { const list = per[m] || [], planned = list.reduce((a, r) => a + r.sets, 0), t = tg[m];
+    const cls = t == null ? "" : planned < t * 0.8 ? "warn" : planned > t * 1.25 ? "warn" : "good";
+    return `<details class="volrow"><summary><span class="vm">${esc(m)}</span><span class="chip ${cls}">${planned} planned</span>${t != null ? `<span class="muted small">target ${t}</span>` : '<span class="muted small">no target</span>'}${logged && logged[m] ? `<span class="muted small">· ${logged[m]} logged</span>` : ""}</summary>
+      ${list.length ? `<table class="small">${list.map(r => `<tr><td class="muted">${r.day} ${esc(r.group)}</td><td>${esc(r.name)}${r.also ? ' <span class="muted">(also counts)</span>' : ""}</td><td class="n">${r.sets}</td></tr>`).join("")}</table>` : '<p class="muted small">No exercises in the plan for this muscle.</p>'}</details>`; }).join("");
+  return `<details class="card"><summary>Weekly working sets per muscle</summary><div class="muted small" style="margin:6px 0">Week ${wi + 1}, as planned for your gyms, not counting warm-ups or drop sets. Tap a muscle to see the exercises. Sets from an exercise's second muscle ("also counts") are counted in full, as in Insights.${logged ? " Logged is what you've recorded so far this week." : ""}</div>${rows}</details>`;
 }
 function noBlocks() { return `<div class="card"><h3>No training blocks yet</h3><a class="btn primary" href="#/blocks">Add a block</a></div>`; }
 
@@ -908,11 +928,11 @@ const tileS = (v, k) => `<div class="tile"><div class="v">${v}</div><div class="
 /* ---------- views: check-in ---------- */
 const RATINGS = ["Energy in sessions", "Hunger", "Sleep quality", "Recovery between sessions", "Mood and motivation", "Digestion"];
 function mChange(v, p) { if (!p) return v != null ? '<span class="muted">first reading</span>' : '<span class="muted">no previous</span>'; return `<span class="muted">last ${fmtN(p.y)}</span>${v != null ? `<br><b>${signed(v - p.y)}</b>` : ""}`; }
-function viewMidCheckin(b, wi, dow) {
-  const id = `${b.id}|${wi}|mid${dow}`, ck = S.checkins.get(id) || { id }, cd = ckSlotDate(b, wi, dow), dl = S.daily.get(cd) || {};
+function viewMidCheckin(b, wi, dow, base) {
+  const id = base ? `${b.id}|0|base` : `${b.id}|${wi}|mid${dow}`, ck = S.checkins.get(id) || { id }, cd = base ? addDays(b.startDate, -1) : ckSlotDate(b, wi, dow), dl = S.daily.get(cd) || {};
   const lastW = [...S.daily.values()].filter(x => x.date < cd && x.weight > 0).sort((a, z) => z.date.localeCompare(a.date))[0];
-  let h = `<div class="card"><div class="muted small">${esc(b.name)}</div><h2>Mid-week check-in, week ${wi + 1} of ${b.weeks.length}</h2><div class="muted">${fmtDate(cd)}</div>
-    <div class="note">Same routine as Sunday: after the toilet, before food and training, same scales and tape. The weekly summary and decision stay with the main check-in on ${DOW_LONG[ckDow(b) - 1]}.</div></div>`;
+  let h = `<div class="card"><div class="muted small">${esc(b.name)}</div><h2>${base ? "Baseline check-in, before week 1" : `Mid-week check-in, week ${wi + 1} of ${b.weeks.length}`}</h2><div class="muted">${fmtDate(cd)}</div>
+    <div class="note">${base ? "Your starting point for this block: after the toilet, before food, same scales and tape. Take your photos too. Week 1's check-in compares against these readings." : `Same routine as Sunday: after the toilet, before food and training, same scales and tape. The weekly summary and decision stay with the main check-in on ${DOW_LONG[ckDow(b) - 1]}.`}</div></div>`;
   h += `<div class="tiles">${tileS(dl.weight > 0 ? fmtN(dl.weight, 1) : "not yet", "weight today kg")}${tileS(dl.weight > 0 && lastW ? signed(dl.weight - lastW.weight, 1) : "n/a", lastW ? "vs " + fmtShort(lastW.date) : "no previous")}</div>
     <a class="btn" style="width:100%;text-align:center;margin-bottom:12px" href="#/day/${cd}">${dl.weight > 0 ? "Open the day" : "Enter today's weight on the day"}</a>`;
   h += `<div class="card"><h3>Measurements</h3><div class="muted small" style="margin-bottom:8px">Centimetres. Waist at least; the rest if you have time. Change is from your last reading on any check-in.</div>${MEAS.map(([k, label, how]) => {
@@ -921,11 +941,13 @@ function viewMidCheckin(b, wi, dow) {
         <input inputmode="decimal" data-ck="m.${k}" value="${v ?? ""}" aria-label="${label}">
         <div class="small mchg" data-k="${k}">${mChange(v, p)}</div></div>`; }).join("")}</div>`;
   h += `<div class="card"><h3>How it's going</h3><div class="muted small" style="margin-bottom:6px">1 poor, 3 normal, 5 excellent (hunger: 5 = very hungry)</div>${RATINGS.map(r => `<div class="small">${r}</div><div class="rate">${[1, 2, 3, 4, 5].map(v => `<button data-act="ck-rate" data-k="${esc(r)}" data-v="${v}" class="${(ck.ratings || {})[r] === v ? "on" : ""}">${v}</button>`).join("")}</div>`).join("")}</div>`;
+  if (base) h += `<div class="card"><span class="muted small">Progress photos taken (front, side, back, same light)</span><div class="rate"><button data-act="ck-photos" data-v="1" class="${ck.photos === true ? "on" : ""}">Yes</button><button data-act="ck-photos" data-v="0" class="${ck.photos === false ? "on" : ""}">No</button></div></div>`;
   h += `<div class="card"><label class="f"><span>Notes</span><textarea data-ck="notes">${esc(ck.notes || "")}</textarea></label></div>`;
   return h;
 }
 function viewCheckin(bid, wi, slot) {
   const b = S.blocks.get(bid); wi = Number(wi); if (!b || !b.weeks[wi]) return noBlocks();
+  if (slot === "base") return viewMidCheckin(b, 0, 0, true);
   const ms = /^mid(\d)$/.exec(slot || ""); if (ms) return viewMidCheckin(b, wi, Number(ms[1]));
   const id = `${bid}|${wi}`, ck = S.checkins.get(id) || { id }, ds = ckDates(b, wi), cd = ckDate(b, wi);
   const ws = weekStats(b, wi, ds), prev = avgWeight(ckDates(b, wi - 1));
@@ -2580,7 +2602,7 @@ document.addEventListener("click", async e => {
     case "csv-ck": {
       const hdr = ["date", "block", "week", "avg_weight_kg", "intensity_minutes", "avg_body_battery", "avg_sleep_score", "avg_readiness", ...MEAS.map(m => m[0]), "photos", ...RATINGS, "notes"], rows = [hdr];
       for (const c of [...S.checkins.values()].sort((a, z) => String(ckDateOf(a)).localeCompare(String(ckDateOf(z))))) {
-        const [bid, wi, slot] = String(c.id).split("|"), b = S.blocks.get(bid), d = ckDateOf(c); if (slot) { rows.push([d || "", b ? b.name : "", `${Number(wi) + 1} (mid-week)`, (S.daily.get(d) || {}).weight ?? "", "", "", "", "", ...MEAS.map(m => mVal(c, m[0]) ?? ""), "", ...RATINGS.map(r => (c.ratings || {})[r] ?? ""), c.notes || ""]); continue; }
+        const [bid, wi, slot] = String(c.id).split("|"), b = S.blocks.get(bid), d = ckDateOf(c); if (slot) { rows.push([d || "", b ? b.name : "", slot === "base" ? "baseline" : `${Number(wi) + 1} (mid-week)`, (S.daily.get(d) || {}).weight ?? "", "", "", "", "", ...MEAS.map(m => mVal(c, m[0]) ?? ""), "", ...RATINGS.map(r => (c.ratings || {})[r] ?? ""), c.notes || ""]); continue; }
         rows.push([d || "", b ? b.name : "", Number(wi) + 1, b ? (avgWeight(ckDates(b, Number(wi))) ?? "") && r1(avgWeight(ckDates(b, Number(wi)))) : "", c.im ?? "", ...SCORES.map(k => { const a = b ? avgField(ckDates(b, Number(wi)), k) : null; return a == null ? "" : Math.round(a); }), ...MEAS.map(([k]) => mVal(c, k) ?? ""), c.photos == null ? "" : c.photos ? "yes" : "no", ...RATINGS.map(r => c.ratings && c.ratings[r] || ""), c.notes || ""]);
       }
       download(`training-checkins-${todayIso()}.csv`, rows.map(r => r.map(v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(",")).join("\n"), "text/csv"); break;
@@ -2949,7 +2971,7 @@ function render(keepScroll) {
     case "food": if (isValidDate(a)) cur.date = a; else cur.date = todayIso(); html = viewFood(cur.date); title = "Meal plan"; break;
     case "plan": html = viewPlan(); title = "Plan"; break;
     case "insights": html = viewInsights(); title = "Insights"; break;
-    case "checkin": html = viewCheckin(a, b, c3); title = c3 ? "Mid-week check-in" : "Check-in"; tab = "plan"; break;
+    case "checkin": html = viewCheckin(a, b, c3); title = c3 === "base" ? "Baseline check-in" : c3 ? "Mid-week check-in" : "Check-in"; tab = "plan"; break;
     case "more": html = viewMore(); title = "More"; break;
     case "history": html = viewHistory(); title = "History"; tab = "more"; break;
     case "catalog": html = viewCatalog(); title = "Exercises"; tab = "more"; break;
