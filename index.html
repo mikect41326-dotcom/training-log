@@ -201,6 +201,7 @@ a.demo{font-size:12px;font-weight:500;margin-left:6px;color:var(--series-1);text
 .suppit{display:flex;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line,rgba(127,127,127,.2))}.suppit:first-of-type{border-top:0}.suppedit{border-top:1px solid var(--line,rgba(127,127,127,.25));padding-top:8px;margin-top:8px}.suppedit input{margin-bottom:6px}
 .xnotes{margin:8px 0 2px}.xnotes .exnote{margin:4px 0}.xnadd{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:4px}.xnlast{margin:4px 2px}
 .volrow{border-top:1px solid var(--line,rgba(127,127,127,.2));padding:6px 0}.volrow summary{display:flex;gap:8px;align-items:center;flex-wrap:wrap;cursor:pointer}.volrow .vm{flex:1;min-width:0}.volrow table{margin:6px 0 2px;width:100%}
+.effort{margin:6px 0 2px;padding:6px 8px;border-radius:8px;background:rgba(240,170,60,.12);color:#e9b96e;font-size:12.5px;line-height:1.35}.effort div+div{margin-top:4px}
 </style>
 </head>
 <body>
@@ -781,6 +782,24 @@ function giantCard(date, c, ex, i) {
     ${notesBlock(date, ex.name)}
     <div class="exfoot"><button data-act="fill">Fill ${U} from last time</button>${ex.rest ? `<button data-act="rest">Rest ${ex.rest}s</button>` : ""}</div></div>`;
 }
+// Effort check on logged working sets: too easy (4+ RIR), far above the rep range, or a light "feeder" set counted as a working set
+function effortIssues(date, name, repMax, deload, bw) {
+  const ws = setsOn(date, name).filter(x => x.kind === "s" && x.reps > 0).sort((a, z) => a.n - z.n), out = [];
+  if (!ws.length) return out;
+  const easy = deload ? [] : ws.filter(x => x.rir != null && x.rir >= 4);
+  if (easy.length) out.push({ k: "easy", t: `${easy.map(x => "S" + x.n).join(", ")} at ${easy.length > 1 ? "4+" : fmtN(easy[0].rir)} RIR: too easy to count fully for growth. Add weight or reps until you finish 1 to 3 reps short of failure.` });
+  const over = repMax ? ws.filter(x => x.reps > repMax + 3) : [];
+  if (over.length) out.push({ k: "over", t: `${over.map(x => `S${x.n} ${x.reps} reps`).join(", ")}: well above the top of the range (${repMax}). ${bw ? "Add weight with a belt or vest" : "Add weight"} so every set finishes inside the range.` });
+  const top = Math.max(0, ...ws.map(x => x.kg || 0));
+  const light = !bw && top > 0 && !deload ? ws.filter(x => x.kg > 0 && x.kg < top * 0.8) : [];
+  if (light.length) out.push({ k: "light", t: `${light.map(x => `S${x.n} ${fmtN(x.kg)} kg`).join(", ")} under 80% of your top set (${fmtN(top)} kg). ${light.length > 1 ? "Treat those as warm-ups" : "Treat it as a warm-up"} and keep working sets within about 10% of the top weight.` });
+  return out;
+}
+const effortHtml = iss => iss.length ? `<div class="effort">${iss.map(x => `<div>⚠ ${esc(x.t)}</div>`).join("")}</div>` : "";
+function refreshEffort(card) {
+  if (!card || card.dataset.giant) return; const c = ctxFor(cur.date), el = card.querySelector(".effortwrap"); if (!el) return;
+  el.innerHTML = effortHtml(effortIssues(cur.date, card.dataset.ex, Number(card.dataset.repmax) || 0, !!(c && c.week.deload), card.dataset.bw === "1"));
+}
 function exCard(date, c, ex, i) {
   if (ex.parts) return giantCard(date, c, ex, i);
   const sets = setsOn(date, ex.name), get = (k, n) => sets.find(s => s.kind === k && s.n === n);
@@ -807,7 +826,7 @@ function exCard(date, c, ex, i) {
   if (drop) rows += row("d", 1, "Drop", false);
   const prevTxt = prev ? workSets(prev.sets).map(s => `${wTxt(s, lb)}×${s.reps}`).join(", ") + (lb && workSets(prev.sets).some(s => !s.bw || s.kg > 0) ? " lb" : "") : "", prevGym = prev ? gymOn(prev.date) : "";
   const howId = ex.cat || (catFor(ex) && catFor(ex).i);
-  return `<div class="card ex" data-lb="${lb ? 1 : 0}" data-bw="${bw ? 1 : ""}" data-group="${esc(ex.group || "")}" data-key="${esc(exKey(ex))}" data-ex="${esc(ex.name)}" data-orig="${esc(ex.orig || ex.name)}" data-muscle="${esc(ex.muscle || "")}" data-rest="${ex.rest || 0}" data-ns="${nS}" data-nw="${nW}" data-base="${base}" data-added="${ex.added || ""}" data-addid="${esc(ex.addId || "")}">
+  return `<div class="card ex" data-lb="${lb ? 1 : 0}" data-bw="${bw ? 1 : ""}" data-group="${esc(ex.group || "")}" data-key="${esc(exKey(ex))}" data-ex="${esc(ex.name)}" data-repmax="${ex.repMax || ""}" data-orig="${esc(ex.orig || ex.name)}" data-muscle="${esc(ex.muscle || "")}" data-rest="${ex.rest || 0}" data-ns="${nS}" data-nw="${nW}" data-base="${base}" data-added="${ex.added || ""}" data-addid="${esc(ex.addId || "")}">
     <div class="top"><div class="badge">${esc(ex.group || "")}</div><div style="flex:1"><div class="name">${esc(ex.name)} ${demoLink(ex.name, ex.cat)}</div>
     ${noteLine(date, ex.name)}${gymLine(date, ex.name)}
     <div class="presc">${nS} × ${ex.repMin} to ${ex.repMax} reps${ex.repNote ? " " + esc(ex.repNote) : ""}${nS !== base ? ` <span class="chip" style="font-size:11px;padding:1px 7px">${nS > base ? "+" : ""}${nS - base} today</span>` : ""}${drop ? " · drop set on the last set" : ""}</div>
@@ -817,6 +836,7 @@ function exCard(date, c, ex, i) {
     <div class="prog ${prog.cls}">${esc(prog.text)}</div>
     ${prevTxt ? `<div class="muted small">Last time (${fmtShort(prev.date)}${prevGym ? ", " + esc(gymShort(prevGym)) : ""}): ${esc(prevTxt)}</div>` : ""}
     <div class="rows"><div class="rowh"><span></span><button class="unitbtn" data-act="unit" aria-label="Switch between kg and lb">${bw ? "+" : ""}${U} ⇄</button><span>reps</span><span>RIR</span><span></span></div>${rows}</div>
+    <div class="effortwrap">${effortHtml(effortIssues(date, ex.name, ex.repMax, c.week.deload, bw))}</div>
     ${bw ? `<div class="muted small" style="margin-top:2px">Bodyweight: leave the weight blank for bodyweight only, or enter the weight you add with a belt or vest.</div>` : ""}
     ${lb ? `<div class="muted small" style="margin-top:2px">Entering in lb. Each set is converted and saved in kg.</div>` : ""}
     <div class="setctl"><span class="grp">Sets<button data-act="set-minus" aria-label="Remove a working set">−</button><b>${nS}</b><button data-act="set-plus" aria-label="Add a working set">+</button></span>${bwOk ? `<span class="grp">Bodyweight<button class="bwbtn ${bw ? "on" : ""}" data-act="bw" aria-pressed="${bw}" aria-label="Log as bodyweight">${bw ? "On" : "Off"}</button></span>` : ""}<span class="grp">Warm-ups<button data-act="warm-minus" aria-label="Remove a warm-up set">−</button><b>${nW}</b><button data-act="warm-plus" aria-label="Add a warm-up set">+</button></span></div>
@@ -1291,6 +1311,8 @@ function weekSummary(b, wi) {
   if (down.length + same.length >= 2) acts.push(`${[...down, ...same].slice(0, 3).join(", ")} didn't improve on last week. Repeat the top set next time, or swap the exercise if it stalls again.`);
   if (rd != null && rd < 65) acts.push(`Readiness averaged ${Math.round(rd)}. Keep next week at 2 RIR rather than pushing to failure.`);
   if (bk != null && bk >= 3) acts.push(`Back averaged ${fmtN(bk, 1)}/10. Keep spinal lifts light and consider a light-weeks period.`);
+  { let easyN = 0, withRir = 0; if (!(b.weeks[wi] || {}).deload) for (const d of past) for (const s of S.sets.values()) if (s.date === d && s.kind === "s" && s.reps > 0 && s.rir != null) { withRir++; if (s.rir >= 4) easyN++; }
+    if (withRir >= 10 && easyN / withRir > 0.2) acts.push(`${easyN} of ${withRir} working sets (${Math.round(easyN / withRir * 100)}%) were logged at 4+ RIR. Those count little for growth: start each working set nearer your top weight.`); }
   if (rirPct != null && rirPct < 70) acts.push(`RIR is recorded on only ${rirPct}% of sets. Record it on every set so the prompts can judge effort.`);
   if (stepsAvg != null && stepsAvg < stepsT * 0.8) acts.push(`Steps averaged ${Math.round(stepsAvg).toLocaleString("en-GB")} against ${stepsT.toLocaleString("en-GB")}. Add a walk on rest days.`);
   if (!ckDone && ds[6] <= today) acts.push(`Check-in not done: weigh in, measure and add your ratings.`);
@@ -2178,7 +2200,7 @@ async function saveGiantRow(rowEl) {
   rowEl.classList.toggle("done", all);
 }
 async function saveRow(rowEl) {
-  const r = await saveRowInner(rowEl); refreshTotals(cur.date); return r;
+  const r = await saveRowInner(rowEl); refreshTotals(cur.date); refreshEffort(rowEl.closest(".ex")); return r;
 }
 async function saveRowInner(rowEl) {
   if (rowEl.closest(".ex").dataset.giant) return saveGiantRow(rowEl);
