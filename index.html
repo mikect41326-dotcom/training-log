@@ -534,6 +534,10 @@ function sessionStatus(date, c) {
 }
 function weekDates(b, wi) { const s = addDays(b.startDate, wi * 7); return [...Array(7)].map((_, i) => addDays(s, i)); }
 const ckDow = b => b.checkinDow || 4;
+// extra (mid-week) check-in days, e.g. [3] for Wednesday; the main weekly check-in (ckDow) keeps the weekly summary
+const ckMid = b => [...new Set((b.ckMid || []).map(Number).filter(d => d >= 1 && d <= 7 && d !== ckDow(b)))].sort();
+const ckSlotDate = (b, wi, dow) => addDays(b.startDate, wi * 7 + dow - 1);
+const DOW_LONG = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const ckDate = (b, wi) => addDays(b.startDate, wi * 7 + ckDow(b) - 1);
 const ckDates = (b, wi) => { const e = ckDate(b, wi); return [...Array(7)].map((_, i) => addDays(e, i - 6)); };
 const ckRange = (b, wi) => { const d = ckDates(b, wi); return `${DOW[parse(d[0]).getDay()]} ${fmtShort(d[0])} to ${DOW[parse(d[6]).getDay()]} ${fmtShort(d[6])}`; };
@@ -554,7 +558,7 @@ const MEAS = [
   ["bf", "Body fat %", "Optional. Same scales or calipers each time, or leave blank"]
 ];
 const mUnit = k => k === "bf" ? "%" : "cm";
-function ckDateOf(ck) { if (ck.date) return ck.date; const [bid, wi] = String(ck.id).split("|"); const b = S.blocks.get(bid); return b ? ckDate(b, Number(wi)) : null; }
+function ckDateOf(ck) { if (ck.date) return ck.date; const [bid, wi, slot] = String(ck.id).split("|"); const b = S.blocks.get(bid); if (!b) return null; const m = /^mid(\d)$/.exec(slot || ""); return m ? ckSlotDate(b, Number(wi), Number(m[1])) : ckDate(b, Number(wi)); }
 function mVal(ck, k) { if (!ck) return null; if (ck.m && ck.m[k] > 0) return ck.m[k]; if (k === "waist" && ck.waist > 0) return ck.waist; return null; }
 function measSeries(k) { return [...S.checkins.values()].map(c => ({ x: ckDateOf(c), y: mVal(c, k) })).filter(p => p.x && p.y != null).sort((a, z) => a.x.localeCompare(z.x)); }
 function prevMeas(k, before) { const a = measSeries(k).filter(p => p.x < before); return a.length ? a[a.length - 1] : null; }
@@ -664,6 +668,8 @@ function viewDay(date) {
     ${day.type === "weights" ? `<div class="muted small" style="margin:12px 0 6px">Weights session gym${dl.gym ? "" : ". Pick one first: exercises can change with the gym"}</div><div class="chips gympick">${gymList().map(g => `<button class="chip gymchip ${dl.gym === g ? "on" : ""}" data-act="gym" data-g="${esc(g)}">${esc(g)}</button>`).join("")}<button class="chip gymchip" data-act="gym-add">+ Other</button></div>` : ""}</div>`;
   if (day.dow === ckDow(block)) { const ck = S.checkins.get(`${block.id}|${wi}`); const doneCk = ck && MEAS.some(([k]) => mVal(ck, k) != null);
     h += `<a class="btn ${doneCk ? "" : "primary"}" style="width:100%;text-align:center;margin-bottom:12px" href="#/checkin/${esc(block.id)}/${wi}">${doneCk ? "Check-in done ✓, open it" : "Weekly check-in: weigh in, measure, photos"}</a>`; }
+  if (ckMid(block).includes(day.dow)) { const ck = S.checkins.get(`${block.id}|${wi}|mid${day.dow}`); const doneCk = ck && MEAS.some(([k]) => mVal(ck, k) != null);
+    h += `<a class="btn ${doneCk ? "" : "primary"}" style="width:100%;text-align:center;margin-bottom:12px" href="#/checkin/${esc(block.id)}/${wi}/mid${day.dow}">${doneCk ? "Mid-week check-in done ✓, open it" : "Mid-week check-in: weigh in and measure"}</a>`; }
   h += `<div class="card totals" id="day-totals">${totalsHtml(date)}</div>`;
   if (day.am && day.am !== "Rest") { const am = dl.am || {}, fa = (k, l, u) => `<label class="f"><span>${l} (${u})</span><input inputmode="numeric" data-am="${k}" value="${esc(am[k] ?? "")}"></label>`;
     h += `<div class="card"><h3>AM session <span class="chip" style="font-size:11px;padding:1px 8px;vertical-align:middle">${esc(AM_GYM)}</span></h3>${tickBtn(dl.amDone, "am", "", esc(day.am))}<div class="muted small" style="margin:10px 0 6px">Session statistics</div><div class="grid2">${fa("mhr", "Max HR", "bpm")}${fa("ahr", "Average HR", "bpm")}${fa("mins", "Total time", "min")}${fa("kcal", "Calories burned", "kcal")}</div></div>`; }
@@ -867,7 +873,7 @@ function viewPlan() {
     <div class="chips"><span class="chip">RIR ${esc(w.rir)}</span><span class="chip">Drop sets ${w.dropSets ? "yes" : "no"}</span>${w.note ? `<span class="chip">${esc(w.note)}</span>` : ""}</div>
     <div class="weekdays">${ds.map(d => { const c = ctxFor(d), st = c && c.block.id === b.id ? sessionStatus(d, c) : "rest"; const sym = { done: "✓", part: "◐", missed: "✗", todo: "", rest: "·" }[st];
       return `<a class="wd ${st === "rest" ? "rest" : ""} ${st === "done" ? "done" : ""} ${st === "part" ? "part" : ""} ${d === today ? "today" : ""}" href="#/day/${d}"><b>${DOW[parse(d).getDay()]}</b>${parse(d).getDate()}<span class="s">${sym}</span></a>`; }).join("")}</div>
-    <div class="btnrow"><a class="btn" href="#/checkin/${esc(b.id)}/${wi}">Check-in, ${DOW[parse(ckDate(b, wi)).getDay()]} ${fmtShort(ckDate(b, wi))}</a></div></div>`;
+    <div class="btnrow">${ckMid(b).map(dw => `<a class="btn" href="#/checkin/${esc(b.id)}/${wi}/mid${dw}">Check-in, ${DOW[dw % 7]} ${fmtShort(ckSlotDate(b, wi, dw))}</a>`).join("")}<a class="btn" href="#/checkin/${esc(b.id)}/${wi}">Check-in, ${DOW[parse(ckDate(b, wi)).getDay()]} ${fmtShort(ckDate(b, wi))}</a></div></div>`;
   });
   { const today = todayIso(), ref = today >= b.startDate && today <= blockEnd(b) ? today : b.startDate, mon = addDays(ref, -((parse(ref).getDay() + 6) % 7));
     const rows = [1, 2, 3, 4, 5, 6, 7].map(dw => { const d = addDays(mon, dw - 1), c = ctxFor(d); if (!c || c.block.id !== b.id || c.day.type !== "weights") return "";
@@ -902,8 +908,25 @@ const tileS = (v, k) => `<div class="tile"><div class="v">${v}</div><div class="
 /* ---------- views: check-in ---------- */
 const RATINGS = ["Energy in sessions", "Hunger", "Sleep quality", "Recovery between sessions", "Mood and motivation", "Digestion"];
 function mChange(v, p) { if (!p) return v != null ? '<span class="muted">first reading</span>' : '<span class="muted">no previous</span>'; return `<span class="muted">last ${fmtN(p.y)}</span>${v != null ? `<br><b>${signed(v - p.y)}</b>` : ""}`; }
-function viewCheckin(bid, wi) {
+function viewMidCheckin(b, wi, dow) {
+  const id = `${b.id}|${wi}|mid${dow}`, ck = S.checkins.get(id) || { id }, cd = ckSlotDate(b, wi, dow), dl = S.daily.get(cd) || {};
+  const lastW = [...S.daily.values()].filter(x => x.date < cd && x.weight > 0).sort((a, z) => z.date.localeCompare(a.date))[0];
+  let h = `<div class="card"><div class="muted small">${esc(b.name)}</div><h2>Mid-week check-in, week ${wi + 1} of ${b.weeks.length}</h2><div class="muted">${fmtDate(cd)}</div>
+    <div class="note">Same routine as Sunday: after the toilet, before food and training, same scales and tape. The weekly summary and decision stay with the main check-in on ${DOW_LONG[ckDow(b) - 1]}.</div></div>`;
+  h += `<div class="tiles">${tileS(dl.weight > 0 ? fmtN(dl.weight, 1) : "not yet", "weight today kg")}${tileS(dl.weight > 0 && lastW ? signed(dl.weight - lastW.weight, 1) : "n/a", lastW ? "vs " + fmtShort(lastW.date) : "no previous")}</div>
+    <a class="btn" style="width:100%;text-align:center;margin-bottom:12px" href="#/day/${cd}">${dl.weight > 0 ? "Open the day" : "Enter today's weight on the day"}</a>`;
+  h += `<div class="card"><h3>Measurements</h3><div class="muted small" style="margin-bottom:8px">Centimetres. Waist at least; the rest if you have time. Change is from your last reading on any check-in.</div>${MEAS.map(([k, label, how]) => {
+      const v = mVal(ck, k), p = prevMeas(k, cd);
+      return `<div class="mrow"><div><div>${label}${k === "bf" ? "" : ` <span class="muted small">${mUnit(k)}</span>`}</div><div class="muted small">${esc(how)}</div></div>
+        <input inputmode="decimal" data-ck="m.${k}" value="${v ?? ""}" aria-label="${label}">
+        <div class="small mchg" data-k="${k}">${mChange(v, p)}</div></div>`; }).join("")}</div>`;
+  h += `<div class="card"><h3>How it's going</h3><div class="muted small" style="margin-bottom:6px">1 poor, 3 normal, 5 excellent (hunger: 5 = very hungry)</div>${RATINGS.map(r => `<div class="small">${r}</div><div class="rate">${[1, 2, 3, 4, 5].map(v => `<button data-act="ck-rate" data-k="${esc(r)}" data-v="${v}" class="${(ck.ratings || {})[r] === v ? "on" : ""}">${v}</button>`).join("")}</div>`).join("")}</div>`;
+  h += `<div class="card"><label class="f"><span>Notes</span><textarea data-ck="notes">${esc(ck.notes || "")}</textarea></label></div>`;
+  return h;
+}
+function viewCheckin(bid, wi, slot) {
   const b = S.blocks.get(bid); wi = Number(wi); if (!b || !b.weeks[wi]) return noBlocks();
+  const ms = /^mid(\d)$/.exec(slot || ""); if (ms) return viewMidCheckin(b, wi, Number(ms[1]));
   const id = `${bid}|${wi}`, ck = S.checkins.get(id) || { id }, ds = ckDates(b, wi), cd = ckDate(b, wi);
   const ws = weekStats(b, wi, ds), prev = avgWeight(ckDates(b, wi - 1));
   const dec = decision(b, wi);
@@ -1269,12 +1292,14 @@ const CK_NOTE_ID = 4300;
 async function scheduleCheckinReminder() {
   const ln = plugin("LocalNotifications"); if (!ln) return false;
   try {
-    await ln.cancel({ notifications: [{ id: CK_NOTE_ID }] }).catch(() => { });
+    await ln.cancel({ notifications: [0, 1, 2, 3, 4, 5, 6].map(i => ({ id: CK_NOTE_ID + i })) }).catch(() => { });
     if (!meta("ckRemind", false)) return true;
     const perm = await ln.checkPermissions(); if (perm.display !== "granted") { const r = await ln.requestPermissions(); if (r.display !== "granted") { await setMeta("ckRemind", false); toast("Notifications are off for this app, so the reminder can't be set"); return false; } }
     try { await ln.createChannel({ id: "checkin", name: "Check-in reminder", description: "Weekly check-in day", importance: 3 }); } catch (e) { }
     const b = (ctxFor(todayIso()) || {}).block || viewBlock(), dow = b ? ckDow(b) : 4;
-    await ln.schedule({ notifications: [{ id: CK_NOTE_ID, title: "Check-in day", body: "Weigh in before food, measure, and see your weekly summary.", channelId: "checkin", schedule: { on: { weekday: (dow % 7) + 1, hour: 8, minute: 0 }, allowWhileIdle: true } }] });
+    const list = [{ id: CK_NOTE_ID, title: "Check-in day", body: "Weigh in before food, measure, and see your weekly summary.", channelId: "checkin", schedule: { on: { weekday: (dow % 7) + 1, hour: 8, minute: 0 }, allowWhileIdle: true } }];
+    (b ? ckMid(b) : []).forEach((d, i) => list.push({ id: CK_NOTE_ID + 1 + i, title: "Mid-week check-in", body: "Weigh in before food and take your waist measurement.", channelId: "checkin", schedule: { on: { weekday: (d % 7) + 1, hour: 8, minute: 0 }, allowWhileIdle: true } }));
+    await ln.schedule({ notifications: list });
     return true;
   } catch (e) { console.warn("check-in reminder", e); return false; }
 }
@@ -1477,7 +1502,8 @@ function viewEdit(id) {
   let h = `<datalist id="muscles">${MUSCLES.map(m => `<option>${m}</option>`).join("")}</datalist>
   <div class="card"><h3>Block</h3>${inp("name", b.name, "Name")}${inp("startDate", b.startDate, "Start date (a Monday)", "text")}<div class="muted small">Format YYYY-MM-DD. Runs to ${esc(isValidDate(b.startDate) ? fmtDate(blockEnd(b)) : "?")}.</div>
   ${inp("imTarget", b.imTarget ?? 150, "Weekly intensity minutes target", "num", "numeric")}
-  <label class="f" style="margin-top:10px"><span>Weekly check-in day</span><select data-p="checkinDow" data-t="num">${[1, 2, 3, 4, 5, 6, 7].map(d => `<option value="${d}" ${ckDow(b) === d ? "selected" : ""}>${["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][d - 1]}</option>`).join("")}</select></label></div>`;
+  <label class="f" style="margin-top:10px"><span>Weekly check-in day</span><select data-p="checkinDow" data-t="num">${[1, 2, 3, 4, 5, 6, 7].map(d => `<option value="${d}" ${ckDow(b) === d ? "selected" : ""}>${["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][d - 1]}</option>`).join("")}</select></label>
+  <div class="muted small" style="margin-top:10px">Extra mid-week check-in days (weigh in and measure; the weekly summary stays on the main day)</div><div class="chips">${[1, 2, 3, 4, 5, 6, 7].filter(d => d !== ckDow(b)).map(d => `<button class="chip gymchip ${ckMid(b).includes(d) ? "on" : ""}" data-act="ed-ckmid" data-d="${d}">${DOW[d % 7]}</button>`).join("")}</div></div>`;
   h += `<div class="card"><h3>Weeks</h3>${b.weeks.map((w, i) => `<div class="edit-ex"><b>Week ${i + 1}</b><div class="grid2">${inp(`weeks.${i}.rir`, w.rir, "Target RIR")}${inp(`weeks.${i}.note`, w.note, "Note")}</div>${cb(`weeks.${i}.dropSets`, w.dropSets, "Drop sets")}${cb(`weeks.${i}.deload`, w.deload, "Deload")}<button class="danger" data-act="ed-delweek" data-i="${i}">Remove week</button></div>`).join("")}<button data-act="ed-addweek">+ Add week</button></div>`;
   b.days.sort((a, z) => a.dow - z.dow).forEach((d, di) => {
     h += `<details class="card"><summary>${DOW[d.dow % 7]}: ${esc(d.pm || "Rest")} <span class="muted small">(${d.exercises.length} exercises)</span></summary><div style="margin-top:10px">
@@ -2227,11 +2253,11 @@ document.addEventListener("change", async e => {
   if (t.dataset.ses) { const k = t.dataset.ses; await updSession(cur.date, s => s[k] = k === "comments" ? t.value : num(t.value)); refreshTotals(cur.date); return; }
   if (t.dataset.am) { const k = t.dataset.am, v = num(t.value); await updDaily(cur.date, d => { d.am = { ...(d.am || {}), [k]: v }; if (v != null) d.amDone = true; }); refreshTotals(cur.date); const tb = $('[data-act="am"]'); if (tb && v != null && !tb.classList.contains("on")) { tb.classList.add("on"); tb.querySelector(".box").textContent = "✓"; } return; }
   if (t.dataset.ck) {
-    const [, bid, wi] = currentRoute.split("/"), id = `${bid}|${wi}`, b = S.blocks.get(bid), k = t.dataset.ck;
+    const [, bid, wi, slot] = currentRoute.split("/"), id = slot ? `${bid}|${wi}|${slot}` : `${bid}|${wi}`, b = S.blocks.get(bid), k = t.dataset.ck;
     if (k === "im") { const v = num(t.value); if (v != null && (v < 0 || v > 5000)) { toast("That doesn't look right"); return; } }
-    await updCheckin(id, s => { s.date = ckDate(b, Number(wi)); if (k.startsWith("m.")) { s.m = s.m || {}; s.m[k.slice(2)] = num(t.value); if (k === "m.waist") delete s.waist; } else s[k] = k === "notes" ? t.value : num(t.value); });
+    await updCheckin(id, s => { s.date = ckDateOf({ id }); if (k.startsWith("m.")) { s.m = s.m || {}; s.m[k.slice(2)] = num(t.value); if (k === "m.waist") delete s.waist; } else s[k] = k === "notes" ? t.value : num(t.value); });
     if (k === "im") { render(true); return; }
-    if (k.startsWith("m.")) { const mk = k.slice(2), el = document.querySelector(`.mchg[data-k="${mk}"]`); if (el) el.innerHTML = mChange(num(t.value), prevMeas(mk, ckDate(b, Number(wi)))); }
+    if (k.startsWith("m.")) { const mk = k.slice(2), el = document.querySelector(`.mchg[data-k="${mk}"]`); if (el) el.innerHTML = mChange(num(t.value), prevMeas(mk, ckDateOf({ id }))); }
     return;
   }
   if (t.dataset.p && cur.draft) {
@@ -2554,7 +2580,7 @@ document.addEventListener("click", async e => {
     case "csv-ck": {
       const hdr = ["date", "block", "week", "avg_weight_kg", "intensity_minutes", "avg_body_battery", "avg_sleep_score", "avg_readiness", ...MEAS.map(m => m[0]), "photos", ...RATINGS, "notes"], rows = [hdr];
       for (const c of [...S.checkins.values()].sort((a, z) => String(ckDateOf(a)).localeCompare(String(ckDateOf(z))))) {
-        const [bid, wi] = String(c.id).split("|"), b = S.blocks.get(bid), d = ckDateOf(c);
+        const [bid, wi, slot] = String(c.id).split("|"), b = S.blocks.get(bid), d = ckDateOf(c); if (slot) { rows.push([d || "", b ? b.name : "", `${Number(wi) + 1} (mid-week)`, (S.daily.get(d) || {}).weight ?? "", "", "", "", "", ...MEAS.map(m => mVal(c, m[0]) ?? ""), "", ...RATINGS.map(r => (c.ratings || {})[r] ?? ""), c.notes || ""]); continue; }
         rows.push([d || "", b ? b.name : "", Number(wi) + 1, b ? (avgWeight(ckDates(b, Number(wi))) ?? "") && r1(avgWeight(ckDates(b, Number(wi)))) : "", c.im ?? "", ...SCORES.map(k => { const a = b ? avgField(ckDates(b, Number(wi)), k) : null; return a == null ? "" : Math.round(a); }), ...MEAS.map(([k]) => mVal(c, k) ?? ""), c.photos == null ? "" : c.photos ? "yes" : "no", ...RATINGS.map(r => c.ratings && c.ratings[r] || ""), c.notes || ""]);
       }
       download(`training-checkins-${todayIso()}.csv`, rows.map(r => r.map(v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(",")).join("\n"), "text/csv"); break;
@@ -2656,6 +2682,7 @@ document.addEventListener("click", async e => {
       await save("blocks", b); toast("Block imported"); render(); break;
     }
     case "blk-del": { const b = S.blocks.get(el.dataset.id); if (await confirmAsk(`Delete "${b.name}"? Logged sets stay in history.`)) { await remove("blocks", b.id); if (cur.blockId === b.id) cur.blockId = null; render(); } break; }
+    case "ed-ckmid": { const d = Number(el.dataset.d), m = new Set(ckMid(cur.draft)); m.has(d) ? m.delete(d) : m.add(d); cur.draft.ckMid = [...m].sort(); render(true); break; }
     case "ed-addweek": cur.draft.weeks.push({ n: cur.draft.weeks.length + 1, rir: cur.draft.weeks[cur.draft.weeks.length - 1]?.rir || "2", dropSets: false, deload: false, note: "" }); render(true); break;
     case "ed-delweek": if (cur.draft.weeks.length > 1) { cur.draft.weeks.splice(Number(el.dataset.i), 1); render(true); } break;
     case "ed-addex": { const d = cur.draft.days[Number(el.dataset.d)]; d.exercises.push({ group: "", name: "", sets: 3, repMin: 8, repMax: 12, cue: "", muscle: "", drop: false, rest: 60 }); if (d.type !== "weights") d.type = "weights"; render(true); openDetails(Number(el.dataset.d)); break; }
@@ -2911,7 +2938,7 @@ async function photoSave() {
 
 /* ---------- router ---------- */
 function render(keepScroll) {
-  const y = window.scrollY, h = curHash(), [r, a, b] = h.split("/");
+  const y = window.scrollY, h = curHash(), [r, a, b, c3] = h.split("/");
   const openD = keepScroll ? $$("#view details").map(d => d.open) : null;
   if (r !== "ex" && h !== currentRoute) cur.backTo = h;
   currentRoute = h; let html = "", tab = r, title = "Training Log";
@@ -2922,7 +2949,7 @@ function render(keepScroll) {
     case "food": if (isValidDate(a)) cur.date = a; else cur.date = todayIso(); html = viewFood(cur.date); title = "Meal plan"; break;
     case "plan": html = viewPlan(); title = "Plan"; break;
     case "insights": html = viewInsights(); title = "Insights"; break;
-    case "checkin": html = viewCheckin(a, b); title = "Check-in"; tab = "plan"; break;
+    case "checkin": html = viewCheckin(a, b, c3); title = c3 ? "Mid-week check-in" : "Check-in"; tab = "plan"; break;
     case "more": html = viewMore(); title = "More"; break;
     case "history": html = viewHistory(); title = "History"; tab = "more"; break;
     case "catalog": html = viewCatalog(); title = "Exercises"; tab = "more"; break;
